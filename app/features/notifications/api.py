@@ -1,9 +1,14 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from jose import JWTError, jwt
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.security import require_roles
+from app.features.notifications.realtime import notification_ws_hub
 from app.features.notifications.schemas import (
     MarkReadRequest,
     NotificationList,
@@ -11,9 +16,36 @@ from app.features.notifications.schemas import (
     UnreadCountOut,
 )
 from app.features.notifications.service import NotificationService
+from app.features.users.models import UserAccount
 from app.shared.db import get_db
 
 router = APIRouter()
+
+
+def _user_from_token(db: Session, token: str) -> UserAccount:
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+        user_id = payload.get("sub")
+    except JWTError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+    try:
+        user_uuid = uuid.UUID(str(user_id))
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+    user = (
+        db.query(UserAccount)
+        .filter(
+            UserAccount.fld_id == user_uuid,
+            UserAccount.fld_is_active.is_(True),
+            UserAccount.fld_is_deleted.is_(False),
+        )
+        .first()
+    )
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+    return user
 
 
 @router.get("", response_model=NotificationList)
@@ -58,3 +90,31 @@ def mark_all_read(
 ):
     n = NotificationService(db).mark_all_read(_user.fld_id)
     return {"updated": n}
+
+
+@router.websocket("/ws")
+async def notifications_websocket(websocket: WebSocket):
+    token = websocket.query_params.get("token")
+    if not token:
+        await websocket.close(code=1008)
+        return
+    db = next(get_db())
+    user = None
+    try:
+        user = _user_from_token(db, token)
+        role_name = user.role.fld_role_name if user.role else ""
+        if role_name not in {"Admin", "Recruiter", "Manager"}:
+            await websocket.close(code=1008)
+            return
+        await notification_ws_hub.connect(user.fld_id, websocket)
+        await websocket.send_json({"type": "connected"})
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        await websocket.close(code=1011)
+    finally:
+        if user is not None:
+            await notification_ws_hub.disconnect(user.fld_id, websocket)
+        db.close()

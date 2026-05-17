@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import uuid
+from datetime import date, datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.security import require_roles
 from app.features.analytics.schemas import (
+    AdminRecruitmentDashboardResponse,
     ManagerDashboardResponse,
     ManagerKpi,
     PipelineMetric,
@@ -21,6 +23,29 @@ from app.shared.db import get_db
 
 
 router = APIRouter()
+
+
+@router.get("/admin/recruitment-dashboard", response_model=AdminRecruitmentDashboardResponse)
+def admin_recruitment_dashboard(
+    preset: str = Query(default="last_30_days", pattern="^(today|last_7_days|last_30_days|quarter|year|custom)$"),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    recruiter_ids: list[str] = Query(default=[]),
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin")),
+):
+    parsed_recruiter_ids: list[uuid.UUID] = []
+    for value in recruiter_ids:
+        try:
+            parsed_recruiter_ids.append(uuid.UUID(str(value)))
+        except Exception:
+            continue
+    return AnalyticsService(db).admin_recruitment_dashboard(
+        preset=preset,
+        date_from=date_from,
+        date_to=date_to,
+        recruiter_ids=parsed_recruiter_ids,
+    )
 
 
 @router.get("/manager-dashboard", response_model=ManagerDashboardResponse)

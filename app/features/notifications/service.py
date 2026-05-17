@@ -7,6 +7,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.features.notifications.models import Notification
+from app.features.notifications.realtime import notification_payload, notification_ws_hub
 
 
 class NotificationService:
@@ -69,6 +70,10 @@ class NotificationService:
             )
             self.db.add(n)
             self.db.flush()
+            notification_ws_hub.broadcast_sync(
+                user_id,
+                {"type": "notification.created", "notification": notification_payload(n)},
+            )
             return n
         except Exception:
             return None

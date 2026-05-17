@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     )
 
     env: str = "local"
-    app_name: str = "ATS API"
+    app_name: str = "HireQ - Application Tracking system API"
     api_v1_prefix: str = "/api/v1"
 
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
