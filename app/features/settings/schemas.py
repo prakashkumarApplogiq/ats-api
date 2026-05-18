@@ -19,6 +19,18 @@ class SettingOut(BaseModel):
 
 class SettingsConfig(BaseModel):
     """Flat view of all editable config values for the frontend."""
+    organization_name: str = Field(default="HireQ", max_length=120)
+    timezone: str = Field(default="Asia/Kolkata", max_length=80)
+    date_format: str = Field(default="DD MMM YYYY", max_length=40)
+    rows_per_page: int = Field(default=25, ge=5, le=100)
+    session_timeout_minutes: int = Field(default=30, ge=5, le=1440)
+    default_theme: str = Field(default="system", pattern="^(light|dark|system)$")
+    smtp_host: str = Field(default="", max_length=200)
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_sender_name: str = Field(default="", max_length=120)
+    smtp_sender_email: str = Field(default="", max_length=200)
+    smtp_tls_enabled: bool = True
+    integrations: list[dict] = Field(default_factory=list)
     company_id_prefix: str = Field(default="CL", max_length=20)
     company_id_digits: int = Field(default=3, ge=1, le=10)
     job_id_prefix: str = Field(default="JB", max_length=20)

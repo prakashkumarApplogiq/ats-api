@@ -5,6 +5,7 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.types import ASGIApp
 
 from app.core.config import settings
 from app.features.auth.api import router as auth_router
@@ -19,12 +20,25 @@ from app.features.users.api import router as users_router
 from app.features.roles.api import router as roles_router
 from app.features.profile.api import router as profile_router
 from app.features.common.api import router as common_router
+from app.features.recruiter.api import router as recruiter_router
 from app.features.saved_searches.api import router as saved_searches_router
 from app.features.settings.api import router as settings_router
 from app.features.interviews.api import router as interviews_router
 from app.features.tasks.api import router as tasks_router
 from app.features.requisitions.api import router as requisitions_router
 from app.features.notifications.api import router as notifications_router
+from app.features.reports.api import router as reports_router
+
+
+def _with_cors(app: ASGIApp) -> ASGIApp:
+    return CORSMiddleware(
+        app,
+        allow_origins=settings.cors_origins_list(),
+        allow_origin_regex=settings.cors_allow_origin_regex_effective(),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 
 def create_app() -> FastAPI:
@@ -34,15 +48,6 @@ def create_app() -> FastAPI:
     uploads_dir = os.path.join(os.getcwd(), "uploads")
     if os.path.isdir(uploads_dir):
         app.mount("/uploads", StaticFiles(directory=uploads_dir), name="uploads")
-
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.cors_origins_list(),
-        allow_origin_regex=settings.cors_allow_origin_regex_effective(),
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
 
     @app.get("/healthz")
     def healthz():
@@ -65,13 +70,14 @@ def create_app() -> FastAPI:
     app.include_router(roles_router, prefix=f"{settings.api_v1_prefix}/roles", tags=["roles"])
     app.include_router(profile_router, prefix=f"{settings.api_v1_prefix}/profile", tags=["profile"])
     app.include_router(common_router, prefix=f"{settings.api_v1_prefix}", tags=["common"])
+    app.include_router(recruiter_router, prefix=f"{settings.api_v1_prefix}/recruiter", tags=["recruiter"])
     app.include_router(settings_router, prefix=f"{settings.api_v1_prefix}/settings", tags=["settings"])
     app.include_router(interviews_router, prefix=f"{settings.api_v1_prefix}/interviews", tags=["interviews"])
     app.include_router(tasks_router, prefix=f"{settings.api_v1_prefix}/tasks", tags=["tasks"])
     app.include_router(requisitions_router, prefix=f"{settings.api_v1_prefix}/requisitions", tags=["requisitions"])
     app.include_router(notifications_router, prefix=f"{settings.api_v1_prefix}/notifications", tags=["notifications"])
+    app.include_router(reports_router, prefix=f"{settings.api_v1_prefix}/reports", tags=["reports"])
     return app
 
 
-app = create_app()
-
+app = _with_cors(create_app())

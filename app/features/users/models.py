@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    UniqueConstraint,
     SmallInteger,
     String,
 )
@@ -109,6 +110,23 @@ class UserAccount(Base):
     city: Mapped[City] = relationship("City")
 
 
+class UserPreference(Base):
+    __tablename__ = "tbl_user_preferences"
+    __table_args__ = (UniqueConstraint("fld_userid", name="uq_tbl_user_preferences_userid"),)
+
+    fld_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    fld_userid: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("tbl_users.fld_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    fld_theme: Mapped[str] = mapped_column(String(20), nullable=False, default="system")
+    fld_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    fld_updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+    user: Mapped[UserAccount] = relationship("UserAccount")
+
+
 class UserLoginHistory(Base):
     __tablename__ = "tbl_users_login_history"
 
@@ -163,4 +181,3 @@ class PasswordResetOTP(Base):
     fld_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     user: Mapped[UserAccount] = relationship("UserAccount")
-

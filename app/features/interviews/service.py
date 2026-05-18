@@ -187,13 +187,13 @@ class InterviewService:
 
         to_stage: str | None = None
         if status_key == "scheduled":
-            to_stage = "InProgress"
+            to_stage = "In Progress"
         elif status_key == "completed" and result_key == "pass":
             # Ensure the candidate is at least tracked on the board for this job.
             # We keep them visible in-progress; further progression is handled by the pipeline moves.
-            to_stage = "InProgress"
+            to_stage = "In Progress"
         elif status_key == "completed" and result_key == "fail":
-            to_stage = "Dropout"
+            to_stage = "Drop"
 
         if not to_stage:
             return

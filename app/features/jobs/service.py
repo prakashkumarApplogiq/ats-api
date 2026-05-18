@@ -488,10 +488,11 @@ class JobService:
         desired = desired_raw
         if desired not in stages:
             # Prefer common canonical stages if present, otherwise fall back to first column.
-            if desired_raw.lower() == "inprogress" and "InProgress" in stages:
-                desired = "InProgress"
-            elif desired_raw.lower() == "dropout" and "Dropout" in stages:
-                desired = "Dropout"
+            desired_key = desired_raw.lower().replace(" ", "")
+            if desired_key == "inprogress" and "In Progress" in stages:
+                desired = "In Progress"
+            elif desired_key in {"drop", "dropout"} and "Drop" in stages:
+                desired = "Drop"
             else:
                 desired = stages[0] if stages else desired_raw
 
@@ -705,7 +706,7 @@ class JobService:
         names = [str((r.fld_stage_name or "").strip()) for r in rows if (r.fld_stage_name or "").strip()]
         if names:
             return names
-        return ["Sourced", "Screened", "InProgress", "Hold", "Offered", "Onboarded", "Dropout"]
+        return ["Sourced", "Screened", "In Progress", "Hold", "Offered", "Onboarded", "Drop"]
 
     def board_snapshot(self, job_id: str):
         stage_names = self.board_stages(job_id)
@@ -812,4 +813,3 @@ class JobService:
         if not company:
             return None, None
         return company.fld_display_name or company.fld_company_name, company.fld_industry
-

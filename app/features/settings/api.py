@@ -59,7 +59,10 @@ def create_pipeline_stage(
     _user=Depends(require_roles("Admin")),
 ):
     svc = SettingsService(db)
-    return svc.create_stage(body)
+    try:
+        return svc.create_stage(body)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.patch("/pipeline-stages/{stage_id}", response_model=PipelineStageOut)
@@ -73,7 +76,10 @@ def update_pipeline_stage(
     stage = svc.get_stage(stage_id)
     if not stage:
         raise HTTPException(status_code=404, detail="Pipeline stage not found")
-    return svc.update_stage(stage, body)
+    try:
+        return svc.update_stage(stage, body)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.delete("/pipeline-stages/{stage_id}", status_code=status.HTTP_204_NO_CONTENT)

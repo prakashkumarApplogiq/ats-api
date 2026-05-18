@@ -134,7 +134,7 @@ class AuthService:
         ]
 
         demo = [
-            ("admin@ats.com", "System", "Administrator", admin_role),
+            ("admin@hireq.com", "System", "Administrator", admin_role),
             ("recruiter@ats.com", "Senior", "Recruiter", recruiter_role),
             ("manager@ats.com", "HR", "Manager", manager_role),
         ]
@@ -154,7 +154,7 @@ class AuthService:
                 existing.fld_city_id = city.fld_city_id
                 existing.fld_mobile = existing.fld_mobile or "+910000000000"
                 existing.fld_is_active = True
-                existing.fld_password_hash = hash_password("Password1!")
+                existing.fld_password_hash = hash_password("admin@123")
                 existing.fld_profile_picture = existing.fld_profile_picture or avatars[(idx - 1) % len(avatars)]
                 existing.fld_failed_login_attempts = 0
                 existing.fld_lockout_until = None
@@ -164,7 +164,7 @@ class AuthService:
                     UserAccount(
                         fld_employee_id=f"EMP-{next_emp_seq:04d}",
                         fld_email=email,
-                        fld_password_hash=hash_password("Password1!"),
+                        fld_password_hash=hash_password("admin@123"),
                         fld_firstname=fn,
                         fld_lastname=ln,
                         fld_role_id=role.fld_role_id,
@@ -228,7 +228,7 @@ class AuthService:
                 UserAccount(
                     fld_employee_id=f"EMP-{next_emp_seq:04d}",
                     fld_email=email,
-                    fld_password_hash=hash_password("Password1!"),
+                    fld_password_hash=hash_password("admin@123"),
                     fld_firstname=fn,
                     fld_lastname=ln,
                     fld_role_id=r.fld_role_id,

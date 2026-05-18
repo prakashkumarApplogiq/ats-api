@@ -17,6 +17,7 @@ from app.features.analytics.schemas import (
 )
 from app.features.analytics.service import AnalyticsService
 from app.features.companies.models import Company
+from app.features.jobs.models import CandidateSubmission, Job
 from app.features.requisitions.models import Requisition
 from app.features.users.models import UserAccount
 from app.shared.db import get_db
@@ -56,25 +57,36 @@ def manager_dashboard(
     svc = AnalyticsService(db)
     svc.seed_if_empty()
 
+    open_requisitions = db.query(Requisition).filter(
+        Requisition.fld_is_deleted.is_(False),
+        Requisition.fld_status.notin_(["Closed", "Cancelled", "Rejected"]),
+    ).count()
+    open_jobs = db.query(Job).filter(
+        Job.fld_is_deleted.is_(False),
+        Job.fld_status.in_(["Open", "Active"]),
+    ).count()
+    submissions = db.query(CandidateSubmission).filter(CandidateSubmission.fld_is_deleted.is_(False)).all()
+    placements = sum(1 for row in submissions if (row.fld_status or "").strip().lower() in {"hired", "onboarded"})
+    sourced = len(submissions)
     kpis = [
-        ManagerKpi(label="Open Requisitions", value="2", delta="+12% vs last mo", delta_dir="up"),
-        ManagerKpi(label="Team Placements", value="57", delta="+14% this month", delta_dir="up"),
-        ManagerKpi(label="Total Sourced", value="635", delta="+8% by my team", delta_dir="up"),
-        ManagerKpi(label="Avg. Time to Fill", value="18d", delta="-10% vs last mo", delta_dir="down"),
+        ManagerKpi(label="Open Requisitions", value=str(open_requisitions), delta="", delta_dir="up"),
+        ManagerKpi(label="Open Jobs", value=str(open_jobs), delta="", delta_dir="up"),
+        ManagerKpi(label="Total Sourced", value=str(sourced), delta="", delta_dir="up"),
+        ManagerKpi(label="Team Placements", value=str(placements), delta="", delta_dir="up"),
     ]
-    pipeline = [
-        PipelineMetric(label="Sourced", value=847, delta="+57"),
-        PipelineMetric(label="Screened", value=512, delta="+32"),
-        PipelineMetric(label="Interview", value=234, delta="+24"),
-        PipelineMetric(label="Offered", value=89, delta="-8"),
-        PipelineMetric(label="Hired", value=41, delta="+5"),
-    ]
+    status_counts: dict[str, int] = {}
+    for row in submissions:
+        label = (row.fld_status or "Sourced").strip() or "Sourced"
+        status_counts[label] = status_counts.get(label, 0) + 1
+    pipeline = [PipelineMetric(label=label, value=value, delta="") for label, value in sorted(status_counts.items())]
+    recruiters = db.query(UserAccount).filter(UserAccount.fld_is_deleted.is_(False)).order_by(UserAccount.fld_firstname.asc()).all()
     team = [
-        TeamStatusRow(name="Ava Thompson", status="In Office", active_jobs=7),
-        TeamStatusRow(name="Marcus Lee", status="Online", active_jobs=5),
-        TeamStatusRow(name="Priya Sharma", status="Away", active_jobs=4),
-        TeamStatusRow(name="James O'Brien", status="Offline", active_jobs=2),
-        TeamStatusRow(name="Sofia Mendez", status="Online", active_jobs=6),
+        TeamStatusRow(
+            name=f"{user.fld_firstname} {user.fld_lastname}".strip(),
+            status="Active" if user.fld_is_active else "Inactive",
+            active_jobs=db.query(Job).filter(Job.fld_assigned_recruiter_id == user.fld_id, Job.fld_is_deleted.is_(False)).count(),
+        )
+        for user in recruiters
     ]
 
     now = datetime.now(timezone.utc)

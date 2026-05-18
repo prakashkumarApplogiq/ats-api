@@ -11,9 +11,15 @@ from sqlalchemy.orm import Session
 from app.features.auth.api import get_current_user
 from app.features.auth.schemas import MeResponse
 from app.features.auth.service import verify_password
-from app.features.profile.schemas import ChangePasswordRequest, ProfileUpdate, SessionInfo
-from app.features.users.models import PasswordHistory, UserAccount, UserLoginHistory
-from app.shared.db import get_db
+from app.features.profile.schemas import (
+    ChangePasswordRequest,
+    ProfileUpdate,
+    SessionInfo,
+    UserPreferenceOut,
+    UserPreferenceUpdate,
+)
+from app.features.users.models import PasswordHistory, UserAccount, UserLoginHistory, UserPreference
+from app.shared.db import engine, get_db
 
 
 router = APIRouter()
@@ -50,6 +56,22 @@ def _ext_for_upload(upload: UploadFile) -> str:
     if ct == "image/webp":
         return ".webp"
     raise HTTPException(status_code=400, detail="Unsupported image type (use PNG/JPG/WebP)")
+
+
+def _ensure_preferences_table() -> None:
+    UserPreference.__table__.create(bind=engine, checkfirst=True)
+
+
+def _get_or_create_preferences(db: Session, user_id) -> UserPreference:
+    _ensure_preferences_table()
+    row = db.query(UserPreference).filter(UserPreference.fld_userid == user_id).first()
+    if row:
+        return row
+    row = UserPreference(fld_userid=user_id, fld_theme="system")
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
 
 
 @router.get("/me", response_model=MeResponse)
@@ -180,6 +202,28 @@ def change_password(
     return {"ok": True}
 
 
+@router.get("/preferences", response_model=UserPreferenceOut)
+def get_preferences(
+    db: Session = Depends(get_db),
+    current_user: UserAccount = Depends(get_current_user),
+):
+    row = _get_or_create_preferences(db, current_user.fld_id)
+    return UserPreferenceOut(theme=row.fld_theme if row.fld_theme in {"light", "dark", "system"} else "system")
+
+
+@router.put("/preferences", response_model=UserPreferenceOut)
+def update_preferences(
+    body: UserPreferenceUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserAccount = Depends(get_current_user),
+):
+    row = _get_or_create_preferences(db, current_user.fld_id)
+    row.fld_theme = body.theme
+    db.commit()
+    db.refresh(row)
+    return UserPreferenceOut(theme=row.fld_theme)
+
+
 @router.get("/sessions", response_model=list[SessionInfo])
 def list_sessions(db: Session = Depends(get_db), current_user: UserAccount = Depends(get_current_user)):
     rows = (
@@ -245,4 +289,3 @@ def revoke_all_other_sessions(
         row.fld_is_active = False
     db.commit()
     return {"ok": True, "count": len(q)}
-

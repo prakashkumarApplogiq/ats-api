@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
+from typing import Literal
 
 
 class ProfileUpdate(BaseModel):
@@ -51,3 +52,13 @@ class SessionInfo(BaseModel):
     fld_device_info: str | None
     fld_last_login_at: datetime | None
 
+
+ThemeMode = Literal["light", "dark", "system"]
+
+
+class UserPreferenceOut(BaseModel):
+    theme: ThemeMode = "system"
+
+
+class UserPreferenceUpdate(BaseModel):
+    theme: ThemeMode

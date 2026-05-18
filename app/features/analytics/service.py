@@ -7,6 +7,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.features.candidates.models import Candidate
 from app.features.interviews.models import Interview
 from app.features.jobs.models import CandidateSubmission, Job
 from app.features.users.models import RoleAccess, UserAccount
@@ -80,7 +81,14 @@ class AnalyticsService:
         )
         if recruiter_ids:
             active_jobs_q = active_jobs_q.filter(Job.fld_assigned_recruiter_id.in_(recruiter_ids))
-        active_job_pipelines = active_jobs_q.count()
+        total_open_jobs = active_jobs_q.count()
+
+        active_candidates_q = self.db.query(Candidate).filter(Candidate.fld_is_deleted.is_(False))
+        if recruiter_ids:
+            active_candidates_q = active_candidates_q.filter(Candidate.fld_created_by.in_(recruiter_ids))
+        active_candidates = active_candidates_q.filter(
+            ~func.lower(func.coalesce(Candidate.fld_status, "")).in_(["drop", "dropped", "rejected", "inactive"])
+        ).count()
 
         hired_statuses = {"hired", "onboarded"}
         offer_statuses = {"offered", "offer", "offer released"}
@@ -98,23 +106,23 @@ class AnalyticsService:
                 if completed.tzinfo is None:
                     completed = completed.replace(tzinfo=timezone.utc)
                 hire_days.append(max(0.0, (completed - submitted).total_seconds() / 86400))
-        avg_time_to_hire = round(sum(hire_days) / len(hire_days), 1) if hire_days else 0
-        conversion_ratio = round((len(hired_submissions) / total_applications) * 100, 1) if total_applications else 0
+        offers_released = sum(1 for s in submissions if (s.fld_status or "").strip().lower() in offer_statuses)
+        successful_hires = len(hired_submissions)
+
+        interviews_q = self.db.query(Interview).filter(
+            Interview.fld_scheduled_at >= start_dt,
+            Interview.fld_scheduled_at <= end_dt,
+        )
+        if recruiter_ids:
+            interviews_q = interviews_q.filter(Interview.fld_created_by.in_(recruiter_ids))
+        interviews_scheduled = interviews_q.count()
 
         status_counts: dict[str, int] = defaultdict(int)
         for row in submissions:
             status = (row.fld_status or "Sourced").strip() or "Sourced"
             status_counts[status] += 1
-        stage_distribution = [
+        hiring_pipeline_overview = [
             {"label": stage, "count": count}
-            for stage, count in sorted(status_counts.items(), key=lambda item: (-item[1], item[0]))
-        ]
-        conversion_funnel = [
-            {
-                "stage": stage,
-                "count": count,
-                "ratio": round((count / total_applications) * 100, 1) if total_applications else 0,
-            }
             for stage, count in sorted(status_counts.items(), key=lambda item: (-item[1], item[0]))
         ]
 
@@ -191,14 +199,14 @@ class AnalyticsService:
 
         return {
             "kpis": {
-                "total_applications": total_applications,
-                "active_job_pipelines": active_job_pipelines,
-                "avg_time_to_hire_days": avg_time_to_hire,
-                "conversion_ratio": conversion_ratio,
+                "total_open_jobs": total_open_jobs,
+                "active_candidates": active_candidates,
+                "interviews_scheduled": interviews_scheduled,
+                "offers_released": offers_released,
+                "successful_hires": successful_hires,
             },
-            "stage_distribution": stage_distribution,
-            "recruiter_workload": workload,
+            "hiring_pipeline_overview": hiring_pipeline_overview,
+            "recruiter_performance_summary": workload,
             "position_status": position_status,
-            "conversion_funnel": conversion_funnel,
             "time_to_hire_trend": time_to_hire_trend,
         }

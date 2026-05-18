@@ -15,14 +15,53 @@ from app.features.settings.schemas import (
 _DEFAULT_STAGES = [
     ("Sourced",    1, True,  "violet"),
     ("Screened",   2, True,  "blue"),
-    ("InProgress", 3, False, "sky"),
+    ("In Progress", 3, False, "sky"),
     ("Hold",       4, False, "amber"),
     ("Offered",    5, False, "fuchsia"),
     ("Onboarded",  6, True,  "emerald"),
-    ("Dropout",    7, False, "rose"),
+    ("Drop",       7, False, "rose"),
 ]
 
 _DEFAULT_SETTINGS = {
+    "organization_name": ("HireQ", "Organization display name"),
+    "timezone": ("Asia/Kolkata", "Default timezone"),
+    "date_format": ("DD MMM YYYY", "Default date display format"),
+    "rows_per_page": ("25", "Default table page size"),
+    "session_timeout_minutes": ("30", "Session timeout in minutes"),
+    "default_theme": ("system", "Default theme mode"),
+    "smtp_host": ("", "SMTP host"),
+    "smtp_port": ("587", "SMTP port"),
+    "smtp_sender_name": ("", "SMTP sender name"),
+    "smtp_sender_email": ("", "SMTP sender email"),
+    "smtp_tls_enabled": ("true", "Enable SMTP TLS"),
+    "integrations": (
+        json.dumps(
+            [
+                {
+                    "id": "calendar",
+                    "name": "Calendar",
+                    "description": "Interview scheduling calendar connection",
+                    "status": "disconnected",
+                    "action": "Configure",
+                },
+                {
+                    "id": "email",
+                    "name": "Email",
+                    "description": "Email delivery provider connection",
+                    "status": "disconnected",
+                    "action": "Configure",
+                },
+                {
+                    "id": "job_boards",
+                    "name": "Job Boards",
+                    "description": "External job board publishing connection",
+                    "status": "disconnected",
+                    "action": "Configure",
+                },
+            ]
+        ),
+        "Integration configuration",
+    ),
     "company_id_prefix": ("CL", "Prefix used when auto-generating a Company ID"),
     "company_id_digits": ("3", "Zero-padded digit count for the numeric part of a Company ID"),
     "job_id_prefix": ("JB", "Prefix used when auto-generating a Job ID"),
@@ -87,9 +126,25 @@ class SettingsService:
                     )
                 )
 
-        stage_count = self.db.query(GlobalPipelineStage).count()
-        if stage_count == 0:
-            for name, order, mandatory, color in _DEFAULT_STAGES:
+        self.ensure_default_pipeline_stages()
+
+        self.db.commit()
+
+    def ensure_default_pipeline_stages(self) -> None:
+        existing_rows = self.db.query(GlobalPipelineStage).order_by(
+            GlobalPipelineStage.fld_stage_order.asc(),
+            GlobalPipelineStage.fld_created_at.asc(),
+        ).all()
+        rows_by_name: dict[str, list[GlobalPipelineStage]] = {}
+        for row in existing_rows:
+            normalized = self._normalize_stage_name(row.fld_stage_name)
+            if normalized != row.fld_stage_name:
+                row.fld_stage_name = normalized
+            rows_by_name.setdefault(normalized, []).append(row)
+
+        for name, order, mandatory, color in _DEFAULT_STAGES:
+            rows = rows_by_name.get(name, [])
+            if not rows:
                 self.db.add(
                     GlobalPipelineStage(
                         fld_stage_name=name,
@@ -98,8 +153,25 @@ class SettingsService:
                         fld_color=color,
                     )
                 )
+                continue
 
-        self.db.commit()
+            keeper = rows[0]
+            keeper.fld_stage_order = order
+            keeper.fld_is_mandatory = mandatory
+            keeper.fld_color = color
+            for duplicate in rows[1:]:
+                self.db.delete(duplicate)
+
+    @staticmethod
+    def _normalize_stage_name(name: str | None) -> str:
+        raw = (name or "").strip()
+        aliases = {
+            "inprogress": "In Progress",
+            "in progress": "In Progress",
+            "dropout": "Drop",
+            "drop": "Drop",
+        }
+        return aliases.get(raw.lower(), raw)
 
     # ── Key-value settings ────────────────────────────────────────────────────
 
@@ -109,30 +181,28 @@ class SettingsService:
 
     def get_config(self) -> SettingsConfig:
         self.seed_if_empty()
+        organization_name = self.get_value("organization_name", "HireQ") or "HireQ"
+        timezone_value = self.get_value("timezone", "Asia/Kolkata") or "Asia/Kolkata"
+        date_format = self.get_value("date_format", "DD MMM YYYY") or "DD MMM YYYY"
+        rows_per_page = self._int_value("rows_per_page", 25)
+        session_timeout_minutes = self._int_value("session_timeout_minutes", 30)
+        default_theme = self.get_value("default_theme", "system") or "system"
+        if default_theme not in {"light", "dark", "system"}:
+            default_theme = "system"
+        smtp_host = self.get_value("smtp_host", "") or ""
+        smtp_port = self._int_value("smtp_port", 587)
+        smtp_sender_name = self.get_value("smtp_sender_name", "") or ""
+        smtp_sender_email = self.get_value("smtp_sender_email", "") or ""
+        smtp_tls_enabled = self._bool_value("smtp_tls_enabled", True)
+        integrations = self._json_list("integrations")
         company_prefix = self.get_value("company_id_prefix", "CL") or "CL"
-        company_digits_str = self.get_value("company_id_digits", "3") or "3"
         prefix = self.get_value("job_id_prefix", "JB") or "JB"
-        digits_str = self.get_value("job_id_digits", "4") or "4"
         candidate_prefix = self.get_value("candidate_id_prefix", "CA") or "CA"
-        candidate_digits_str = self.get_value("candidate_id_digits", "4") or "4"
         requisition_prefix = self.get_value("requisition_id_prefix", "RQ") or "RQ"
-        requisition_digits_str = self.get_value("requisition_id_digits", "4") or "4"
-        try:
-            company_digits = int(company_digits_str)
-        except ValueError:
-            company_digits = 3
-        try:
-            digits = int(digits_str)
-        except ValueError:
-            digits = 4
-        try:
-            candidate_digits = int(candidate_digits_str)
-        except ValueError:
-            candidate_digits = 4
-        try:
-            requisition_digits = int(requisition_digits_str)
-        except ValueError:
-            requisition_digits = 4
+        company_digits = self._int_value("company_id_digits", 3)
+        digits = self._int_value("job_id_digits", 4)
+        candidate_digits = self._int_value("candidate_id_digits", 4)
+        requisition_digits = self._int_value("requisition_id_digits", 4)
         onb_template_raw = self.get_value("onboarding_checklist_template", "[]") or "[]"
         off_template_raw = self.get_value("offboarding_checklist_template", "[]") or "[]"
         try:
@@ -148,6 +218,18 @@ class SettingsService:
         except Exception:
             off_template = []
         return SettingsConfig(
+            organization_name=organization_name,
+            timezone=timezone_value,
+            date_format=date_format,
+            rows_per_page=rows_per_page,
+            session_timeout_minutes=session_timeout_minutes,
+            default_theme=default_theme,
+            smtp_host=smtp_host,
+            smtp_port=smtp_port,
+            smtp_sender_name=smtp_sender_name,
+            smtp_sender_email=smtp_sender_email,
+            smtp_tls_enabled=smtp_tls_enabled,
+            integrations=[x for x in integrations if isinstance(x, dict)],
             company_id_prefix=company_prefix,
             company_id_digits=company_digits,
             job_id_prefix=prefix,
@@ -161,6 +243,18 @@ class SettingsService:
         )
 
     def put_config(self, config: SettingsConfig) -> SettingsConfig:
+        self._upsert("organization_name", str(config.organization_name))
+        self._upsert("timezone", str(config.timezone))
+        self._upsert("date_format", str(config.date_format))
+        self._upsert("rows_per_page", str(config.rows_per_page))
+        self._upsert("session_timeout_minutes", str(config.session_timeout_minutes))
+        self._upsert("default_theme", str(config.default_theme))
+        self._upsert("smtp_host", str(config.smtp_host))
+        self._upsert("smtp_port", str(config.smtp_port))
+        self._upsert("smtp_sender_name", str(config.smtp_sender_name))
+        self._upsert("smtp_sender_email", str(config.smtp_sender_email))
+        self._upsert("smtp_tls_enabled", "true" if config.smtp_tls_enabled else "false")
+        self._upsert("integrations", json.dumps(config.integrations))
         self._upsert("company_id_prefix", str(config.company_id_prefix))
         self._upsert("company_id_digits", str(config.company_id_digits))
         self._upsert("job_id_prefix", str(config.job_id_prefix))
@@ -173,6 +267,29 @@ class SettingsService:
         self._upsert("offboarding_checklist_template", json.dumps(config.offboarding_checklist_template))
         self.db.commit()
         return self.get_config()
+
+    def _int_value(self, key: str, default: int) -> int:
+        raw = self.get_value(key, str(default)) or str(default)
+        try:
+            return int(raw)
+        except ValueError:
+            return default
+
+    def _bool_value(self, key: str, default: bool) -> bool:
+        raw = (self.get_value(key, "true" if default else "false") or "").strip().lower()
+        if raw in {"1", "true", "yes", "on"}:
+            return True
+        if raw in {"0", "false", "no", "off"}:
+            return False
+        return default
+
+    def _json_list(self, key: str) -> list:
+        raw = self.get_value(key, "[]") or "[]"
+        try:
+            value = json.loads(raw)
+            return value if isinstance(value, list) else []
+        except Exception:
+            return []
 
     def _upsert(self, key: str, value: str) -> None:
         row = self.db.query(SystemSetting).filter(SystemSetting.fld_key == key).first()
@@ -200,8 +317,12 @@ class SettingsService:
         return rows, len(rows)
 
     def create_stage(self, body: PipelineStageCreate) -> GlobalPipelineStage:
+        stage_name = self._normalize_stage_name(body.fld_stage_name)
+        existing = self.db.query(GlobalPipelineStage).filter(GlobalPipelineStage.fld_stage_name == stage_name).first()
+        if existing:
+            raise ValueError(f"Pipeline stage already exists: {stage_name}")
         stage = GlobalPipelineStage(
-            fld_stage_name=body.fld_stage_name,
+            fld_stage_name=stage_name,
             fld_stage_order=body.fld_stage_order,
             fld_is_mandatory=body.fld_is_mandatory,
             fld_color=body.fld_color,
@@ -217,6 +338,19 @@ class SettingsService:
 
     def update_stage(self, stage: GlobalPipelineStage, body: PipelineStageUpdate) -> GlobalPipelineStage:
         data = body.model_dump(exclude_unset=True)
+        if "fld_stage_name" in data and data["fld_stage_name"] is not None:
+            stage_name = self._normalize_stage_name(data["fld_stage_name"])
+            duplicate = (
+                self.db.query(GlobalPipelineStage)
+                .filter(
+                    GlobalPipelineStage.fld_stage_name == stage_name,
+                    GlobalPipelineStage.fld_id != stage.fld_id,
+                )
+                .first()
+            )
+            if duplicate:
+                raise ValueError(f"Pipeline stage already exists: {stage_name}")
+            data["fld_stage_name"] = stage_name
         for k, v in data.items():
             setattr(stage, k, v)
         self.db.commit()

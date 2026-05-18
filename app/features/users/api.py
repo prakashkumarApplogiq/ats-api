@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import secrets
+from pathlib import Path
 from typing import Optional
 from uuid import UUID
 
@@ -22,6 +25,43 @@ def _public_url(request: Request, path: str | None) -> str | None:
     if path.startswith("/"):
         return str(request.base_url).rstrip("/") + path
     return path
+
+
+def _uploads_dir() -> Path:
+    return Path(os.getcwd()) / "uploads"
+
+
+def _ext_for_upload(upload: UploadFile) -> str:
+    name = (upload.filename or "").lower()
+    if name.endswith(".png"):
+        return ".png"
+    if name.endswith(".jpg") or name.endswith(".jpeg"):
+        return ".jpg"
+    if name.endswith(".webp"):
+        return ".webp"
+    content_type = (upload.content_type or "").lower()
+    if content_type == "image/png":
+        return ".png"
+    if content_type in {"image/jpeg", "image/jpg"}:
+        return ".jpg"
+    if content_type == "image/webp":
+        return ".webp"
+    raise HTTPException(status_code=400, detail="Unsupported image type (use PNG/JPG/WebP)")
+
+
+def _save_profile_picture(user_id: UUID, upload: UploadFile) -> str:
+    ext = _ext_for_upload(upload)
+    content = upload.file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty image file")
+    if len(content) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image too large (max 2MB)")
+    user_id_str = str(user_id)
+    target_dir = _uploads_dir() / "profile" / user_id_str
+    target_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{secrets.token_hex(8)}{ext}"
+    (target_dir / filename).write_bytes(content)
+    return f"/uploads/profile/{user_id_str}/{filename}"
 
 
 def _user_to_response(request: Request, u) -> UserResponse:
@@ -164,8 +204,6 @@ def create_user(
     db: Session = Depends(get_db),
     _=Depends(require_admin()),
 ):
-    # TODO: implement validation + resize + storage. For now we ignore file and store null.
-    _ = profile_picture
     svc = UserService(db)
     try:
         u = svc.create_user(
@@ -183,6 +221,10 @@ def create_user(
             },
             avatar_url=None,
         )
+        if profile_picture is not None:
+            u.fld_profile_picture = _save_profile_picture(u.fld_id, profile_picture)
+            db.commit()
+            db.refresh(u)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
     return _user_to_response(request, u)
@@ -230,7 +272,6 @@ def update_user(
     db: Session = Depends(get_db),
     _=Depends(require_admin()),
 ):
-    _ = profile_picture
     svc = UserService(db)
     u = svc.get_user(user_id)
     if not u:
@@ -248,8 +289,9 @@ def update_user(
         "fld_address": fld_address,
         "fld_is_active": fld_is_active,
     }
+    avatar_url = _save_profile_picture(user_id, profile_picture) if profile_picture is not None else None
     try:
-        u = svc.update_user(u, patch, avatar_url=None)
+        u = svc.update_user(u, patch, avatar_url=avatar_url)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
     return _user_to_response(request, u)
@@ -338,4 +380,3 @@ def assign_manager(
     db.commit()
     db.refresh(u)
     return _user_to_response(request, u)
-

@@ -41,10 +41,11 @@ class ManagerDashboardResponse(BaseModel):
 
 
 class AdminRecruitmentKpis(BaseModel):
-    total_applications: int
-    active_job_pipelines: int
-    avg_time_to_hire_days: float
-    conversion_ratio: float
+    total_open_jobs: int
+    active_candidates: int
+    interviews_scheduled: int
+    offers_released: int
+    successful_hires: int
 
 
 class CountRow(BaseModel):
@@ -75,9 +76,7 @@ class TimeToHireTrendRow(BaseModel):
 
 class AdminRecruitmentDashboardResponse(BaseModel):
     kpis: AdminRecruitmentKpis
-    stage_distribution: list[CountRow]
-    recruiter_workload: list[RecruiterWorkloadRow]
+    hiring_pipeline_overview: list[CountRow]
+    recruiter_performance_summary: list[RecruiterWorkloadRow]
     position_status: list[CountRow]
-    conversion_funnel: list[ConversionFunnelRow]
     time_to_hire_trend: list[TimeToHireTrendRow]
-
