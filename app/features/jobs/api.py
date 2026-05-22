@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect, status
 from jose import JWTError, jwt
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import require_roles
 from app.features.jobs.schemas import (
     BoardSnapshotResponse,
+    InterviewLevelOut,
+    InterviewLevelUpdate,
+    JobCandidateListResponse,
     CandidateJobAssignRequest,
     CandidateSubmissionCreate,
     CandidateSubmissionList,
@@ -25,6 +29,7 @@ from app.features.jobs.schemas import (
     JobDocumentOut,
     JobDocumentUpdate,
     JobList,
+    JobListItem,
     JobNoteCreate,
     JobNoteList,
     JobNoteOut,
@@ -45,6 +50,7 @@ from app.features.jobs.schemas import (
     UserOptionList,
     JobUpdate,
 )
+from app.features.jobs.models import CandidateSubmission
 from app.features.jobs.realtime import board_ws_hub
 from app.features.jobs.service import JobService
 from app.features.users.models import UserAccount
@@ -58,8 +64,17 @@ from datetime import datetime, timezone
 router = APIRouter()
 
 
+def _public_url(request: Request, path: str | None) -> str | None:
+    if not path:
+        return None
+    if path.startswith("/"):
+        return str(request.base_url).rstrip("/") + path
+    return path
+
+
 @router.get("", response_model=JobList)
 def list_jobs(
+    request: Request,
     search: str | None = Query(default=None),
     company_id: str | None = Query(default=None),
     location: str | None = Query(default=None),
@@ -126,6 +141,33 @@ def list_jobs(
                 "picture": u.fld_profile_picture,
             }
 
+    job_ids = [item.fld_id for item in items]
+    submission_counts: dict[str, int] = {}
+    pipeline_counts: dict[str, int] = {}
+    terminal_statuses = ("drop", "onboarded")
+    if job_ids:
+        count_rows = (
+            db.query(CandidateSubmission.fld_job_id, func.count(CandidateSubmission.fld_id))
+            .filter(
+                CandidateSubmission.fld_is_deleted.is_(False),
+                CandidateSubmission.fld_job_id.in_(job_ids),
+            )
+            .group_by(CandidateSubmission.fld_job_id)
+            .all()
+        )
+        submission_counts = {str(job_id): count for job_id, count in count_rows}
+        pipeline_rows = (
+            db.query(CandidateSubmission.fld_job_id, func.count(CandidateSubmission.fld_id))
+            .filter(
+                CandidateSubmission.fld_is_deleted.is_(False),
+                CandidateSubmission.fld_job_id.in_(job_ids),
+                ~func.lower(func.coalesce(CandidateSubmission.fld_status, "")).in_(terminal_statuses),
+            )
+            .group_by(CandidateSubmission.fld_job_id)
+            .all()
+        )
+        pipeline_counts = {str(job_id): count for job_id, count in pipeline_rows}
+
     mapped = []
     for item in items:
         company_display, industry_display = svc.job_display_meta(str(item.fld_company_id) if item.fld_company_id else None)
@@ -163,8 +205,10 @@ def list_jobs(
                 "company_display_name": company_display,
                 "industry_display_name": industry_display,
                 "recruiter_display_name": recruiter_info["name"] if recruiter_info else None,
-                "recruiter_profile_picture": recruiter_info["picture"] if recruiter_info else None,
+                "recruiter_profile_picture": _public_url(request, recruiter_info["picture"]) if recruiter_info else None,
                 "account_manager_display_name": manager_info["name"] if manager_info else None,
+                "sourced_profiles_count": submission_counts.get(str(item.fld_id), 0),
+                "pipeline_candidate_count": pipeline_counts.get(str(item.fld_id), 0),
             }
         )
     return JobList(data=mapped, total=total)
@@ -188,6 +232,43 @@ def create_job(
 ):
     svc = JobService(db)
     return svc.create(body, actor_id=_user.fld_id)
+
+
+@router.get("/{job_id}/candidates", response_model=JobCandidateListResponse)
+def list_job_candidates(
+    job_id: str,
+    search: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    location: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=200, ge=1, le=500),
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
+):
+    svc = JobService(db)
+    job = svc.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    role = _user.role.fld_role_name if _user.role else ""
+    if role == "Recruiter" and str(job.fld_assigned_recruiter_id) != str(_user.fld_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    offset = (page - 1) * page_size
+    items, total = svc.list_job_candidates(
+        job_id,
+        search=search,
+        status=status,
+        location=location,
+        limit=page_size,
+        offset=offset,
+    )
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    return JobCandidateListResponse(
+        data=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=total_pages,
+    )
 
 
 @router.patch("/{job_id}", response_model=JobOut)
@@ -285,6 +366,49 @@ def list_candidate_submissions(
     return CandidateSubmissionList(data=items, total=total)
 
 
+@router.get("/submissions/{submission_id}/levels", response_model=list[InterviewLevelOut])
+def list_submission_interview_levels(
+    submission_id: str,
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
+):
+    svc = JobService(db)
+    row = svc.get_submission(submission_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Not found")
+    return svc.submission_interview_levels(submission_id)
+
+
+@router.patch("/submissions/{submission_id}/levels/{level}", response_model=InterviewLevelOut)
+def update_submission_interview_level(
+    submission_id: str,
+    level: str,
+    body: InterviewLevelUpdate,
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
+):
+    svc = JobService(db)
+    try:
+        levels = svc.update_submission_interview_level(
+            submission_id,
+            level,
+            body.model_dump(exclude_unset=True),
+            sync_interview=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    match = next((x for x in levels if (x.get("level") or "").lower() == level.lower()), None)
+    if not match:
+        raise HTTPException(status_code=404, detail="Level not found")
+    if row := svc.get_submission(submission_id):
+        if row.fld_job_id:
+            board_ws_hub.broadcast_sync(
+                str(row.fld_job_id),
+                {"type": "levels_updated", "job_id": str(row.fld_job_id), "submission_id": submission_id},
+            )
+    return match
+
+
 @router.get("/boards/snapshot", response_model=BoardSnapshotResponse)
 def board_snapshot(
     job_id: str = Query(...),
@@ -303,21 +427,37 @@ def board_snapshot(
 
 @router.get("/boards/pipeline-aggregate")
 def pipeline_aggregate(
+    scope: str | None = Query(default=None),
     db: Session = Depends(get_db),
     _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
 ):
     """Return per-stage candidate counts for all jobs visible to the caller.
 
     For Recruiters the result is automatically scoped to their assigned jobs.
-    For Admins and Managers all jobs are included.
+    For Managers use scope=my_team to limit to the manager's team jobs.
     """
-    from sqlalchemy import func
+    from sqlalchemy import func, or_
     from app.features.jobs.models import Job, CandidateSubmission
+    from app.features.users.models import UserAccount
 
     role = _user.role.fld_role_name if _user.role else ""
     job_q = db.query(Job.fld_id).filter(Job.fld_is_deleted.is_(False))
     if role == "Recruiter":
         job_q = job_q.filter(Job.fld_assigned_recruiter_id == _user.fld_id)
+    elif role == "Manager" and (scope or "").strip().lower() == "my_team":
+        recruiter_ids = [
+            x[0]
+            for x in db.query(UserAccount.fld_id)
+            .filter(
+                UserAccount.fld_manager_id == _user.fld_id,
+                UserAccount.fld_is_deleted.is_(False),
+            )
+            .all()
+        ]
+        parts = [Job.fld_account_manager_id == _user.fld_id]
+        if recruiter_ids:
+            parts.append(Job.fld_assigned_recruiter_id.in_(recruiter_ids))
+        job_q = job_q.filter(or_(*parts))
     job_ids = [r[0] for r in job_q.all()]
 
     if not job_ids:
@@ -373,16 +513,8 @@ def update_candidate_submission(
     prev_status = row.fld_status
     updated = svc.update_submission(row, body)
     if body.fld_status is not None and body.fld_status != prev_status:
-        actor = _user
-        actor_name = f"{actor.fld_firstname} {actor.fld_lastname}".strip()
-        svc.create_activity(
-            JobActivityCreate(
-                fld_job_id=updated.fld_job_id,
-                fld_action="stage_moved",
-                fld_description=f"Candidate submission moved from {prev_status or 'Unknown'} to {body.fld_status} by {actor_name}",
-                fld_created_by=actor.fld_id,
-            )
-        )
+        svc.record_stage_changed_activity(updated, prev_status, body.fld_status, _user.fld_id)
+        svc._notify_candidate_progress(updated, body.fld_status, prev_status)
         if updated.fld_job_id:
             board_ws_hub.broadcast_sync(
                 str(updated.fld_job_id),
@@ -666,6 +798,98 @@ def delete_job_tag_mapping(
         raise HTTPException(status_code=404, detail="Not found")
     svc.delete_tag_mapping(row)
     return None
+
+
+@router.get("/{job_id}", response_model=JobListItem)
+def get_job(
+    job_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
+):
+    from app.features.users.models import UserAccount as _UA
+
+    svc = JobService(db)
+    item = svc.get(job_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Job not found")
+    role_name = _user.role.fld_role_name if _user.role else ""
+    if role_name == "Recruiter" and str(item.fld_assigned_recruiter_id) != str(_user.fld_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    user_ids = set()
+    if item.fld_assigned_recruiter_id:
+        user_ids.add(str(item.fld_assigned_recruiter_id))
+    if item.fld_account_manager_id:
+        user_ids.add(str(item.fld_account_manager_id))
+    user_map: dict[str, dict] = {}
+    if user_ids:
+        for u in db.query(_UA).filter(_UA.fld_id.in_(list(user_ids))).all():
+            user_map[str(u.fld_id)] = {
+                "name": f"{u.fld_firstname or ''} {u.fld_lastname or ''}".strip(),
+                "picture": u.fld_profile_picture,
+            }
+
+    terminal_statuses = ("drop", "onboarded")
+    submission_count = (
+        db.query(func.count(CandidateSubmission.fld_id))
+        .filter(
+            CandidateSubmission.fld_is_deleted.is_(False),
+            CandidateSubmission.fld_job_id == item.fld_id,
+        )
+        .scalar()
+        or 0
+    )
+    pipeline_count = (
+        db.query(func.count(CandidateSubmission.fld_id))
+        .filter(
+            CandidateSubmission.fld_is_deleted.is_(False),
+            CandidateSubmission.fld_job_id == item.fld_id,
+            ~func.lower(func.coalesce(CandidateSubmission.fld_status, "")).in_(terminal_statuses),
+        )
+        .scalar()
+        or 0
+    )
+
+    company_display, industry_display = svc.job_display_meta(str(item.fld_company_id) if item.fld_company_id else None)
+    recruiter_info = user_map.get(str(item.fld_assigned_recruiter_id)) if item.fld_assigned_recruiter_id else None
+    manager_info = user_map.get(str(item.fld_account_manager_id)) if item.fld_account_manager_id else None
+    return {
+        "fld_id": item.fld_id,
+        "fld_company_id": item.fld_company_id,
+        "fld_job_title": item.fld_job_title,
+        "fld_job_code": item.fld_job_code,
+        "fld_job_description": item.fld_job_description,
+        "fld_required_skills": item.fld_required_skills,
+        "fld_preferred_skills": item.fld_preferred_skills,
+        "fld_experience_min": item.fld_experience_min,
+        "fld_experience_max": item.fld_experience_max,
+        "fld_ctc_min": item.fld_ctc_min,
+        "fld_ctc_max": item.fld_ctc_max,
+        "fld_location": item.fld_location,
+        "fld_work_mode": item.fld_work_mode,
+        "fld_employment_type": item.fld_employment_type,
+        "fld_no_of_positions": item.fld_no_of_positions,
+        "fld_open_positions": item.fld_open_positions,
+        "fld_priority": item.fld_priority,
+        "fld_status": item.fld_status,
+        "fld_open_date": item.fld_open_date,
+        "fld_close_date": item.fld_close_date,
+        "fld_account_manager_id": item.fld_account_manager_id,
+        "fld_assigned_recruiter_id": item.fld_assigned_recruiter_id,
+        "fld_notes": item.fld_notes,
+        "fld_interview_levels": item.fld_interview_levels,
+        "fld_created_by": item.fld_created_by,
+        "fld_created_at": item.fld_created_at,
+        "fld_updated_at": item.fld_updated_at,
+        "company_display_name": company_display,
+        "industry_display_name": industry_display,
+        "recruiter_display_name": recruiter_info["name"] if recruiter_info else None,
+        "recruiter_profile_picture": _public_url(request, recruiter_info["picture"]) if recruiter_info else None,
+        "account_manager_display_name": manager_info["name"] if manager_info else None,
+        "sourced_profiles_count": submission_count,
+        "pipeline_candidate_count": pipeline_count,
+    }
 
 
 def _user_from_token(db: Session, token: str) -> UserAccount:

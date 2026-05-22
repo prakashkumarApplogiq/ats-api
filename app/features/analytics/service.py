@@ -210,3 +210,121 @@ class AnalyticsService:
             "position_status": position_status,
             "time_to_hire_trend": time_to_hire_trend,
         }
+
+    def manager_team_recruiter_ids(self, manager_id: uuid.UUID) -> list[uuid.UUID]:
+        rows = (
+            self.db.query(UserAccount.fld_id)
+            .filter(
+                UserAccount.fld_manager_id == manager_id,
+                UserAccount.fld_is_deleted.is_(False),
+            )
+            .all()
+        )
+        return [r[0] for r in rows]
+
+    def manager_team_job_ids(
+        self, manager_id: uuid.UUID, recruiter_ids: list[uuid.UUID]
+    ) -> list[uuid.UUID]:
+        from sqlalchemy import or_
+
+        parts = [Job.fld_account_manager_id == manager_id]
+        if recruiter_ids:
+            parts.append(Job.fld_assigned_recruiter_id.in_(recruiter_ids))
+        rows = (
+            self.db.query(Job.fld_id)
+            .filter(Job.fld_is_deleted.is_(False), or_(*parts))
+            .all()
+        )
+        return [r[0] for r in rows]
+
+    def manager_team_analytics(self, manager_id: uuid.UUID) -> dict:
+        from sqlalchemy import or_
+
+        recruiter_ids = self.manager_team_recruiter_ids(manager_id)
+        job_ids = self.manager_team_job_ids(manager_id, recruiter_ids)
+
+        submissions: list[CandidateSubmission] = []
+        if job_ids:
+            submissions = (
+                self.db.query(CandidateSubmission)
+                .filter(
+                    CandidateSubmission.fld_is_deleted.is_(False),
+                    CandidateSubmission.fld_job_id.in_(job_ids),
+                )
+                .all()
+            )
+
+        status_counts: dict[str, int] = defaultdict(int)
+        for row in submissions:
+            status = (row.fld_status or "Sourced").strip() or "Sourced"
+            status_counts[status] += 1
+        stage_distribution = [
+            {"label": stage, "count": count}
+            for stage, count in sorted(status_counts.items(), key=lambda item: (-item[1], item[0]))
+        ]
+
+        offer_statuses = {"offered", "offer", "offer released"}
+        recruiter_activity = []
+        if recruiter_ids:
+            recruiters = (
+                self.db.query(UserAccount)
+                .filter(UserAccount.fld_id.in_(recruiter_ids), UserAccount.fld_is_deleted.is_(False))
+                .order_by(UserAccount.fld_firstname.asc(), UserAccount.fld_lastname.asc())
+                .all()
+            )
+            for recruiter in recruiters:
+                rec_subs = [s for s in submissions if s.fld_submitted_by == recruiter.fld_id]
+                candidate_ids = {s.fld_candidate_id for s in rec_subs if s.fld_candidate_id}
+                offers = sum(
+                    1 for s in rec_subs if (s.fld_status or "").strip().lower() in offer_statuses
+                )
+                recruiter_activity.append(
+                    {
+                        "recruiter_id": str(recruiter.fld_id),
+                        "recruiter_name": f"{recruiter.fld_firstname} {recruiter.fld_lastname}".strip(),
+                        "candidates": len(candidate_ids),
+                        "submissions": len(rec_subs),
+                        "offers": offers,
+                    }
+                )
+
+        position_status = []
+        job_q_base = self.db.query(Job).filter(Job.fld_is_deleted.is_(False))
+        parts = [Job.fld_account_manager_id == manager_id]
+        if recruiter_ids:
+            parts.append(Job.fld_assigned_recruiter_id.in_(recruiter_ids))
+        scoped_jobs = job_q_base.filter(or_(*parts))
+        for label, statuses in (
+            ("Open", ["open", "active"]),
+            ("Closed", ["closed", "filled", "cancelled"]),
+        ):
+            position_status.append(
+                {
+                    "label": label,
+                    "count": scoped_jobs.filter(
+                        func.lower(func.coalesce(Job.fld_status, "")).in_(statuses)
+                    ).count(),
+                }
+            )
+
+        trend_buckets: dict[str, int] = defaultdict(int)
+        for row in submissions:
+            submitted = row.fld_submission_date or row.fld_created_at
+            if not submitted:
+                continue
+            if submitted.tzinfo is None:
+                submitted = submitted.replace(tzinfo=timezone.utc)
+            week_start = submitted.date() - timedelta(days=submitted.weekday())
+            trend_buckets[week_start.isoformat()] += 1
+        sourcing_trends = [
+            {"period": period, "count": count}
+            for period, count in sorted(trend_buckets.items())[-12:]
+        ]
+
+        return {
+            "stage_distribution": stage_distribution,
+            "recruiter_activity": recruiter_activity,
+            "position_status": position_status,
+            "sourcing_trends": sourcing_trends,
+            "pipeline_progression": stage_distribution,
+        }

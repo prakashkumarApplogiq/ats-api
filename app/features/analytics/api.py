@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.security import require_roles
 from app.features.analytics.schemas import (
     AdminRecruitmentDashboardResponse,
+    HrTeamAnalyticsResponse,
     ManagerDashboardResponse,
     ManagerKpi,
     PipelineMetric,
@@ -119,3 +120,11 @@ def manager_dashboard(
         )
 
     return ManagerDashboardResponse(kpis=kpis, pipeline=pipeline, team=team, requisitions=reqs)
+
+
+@router.get("/hr-manager/team", response_model=HrTeamAnalyticsResponse)
+def hr_manager_team_analytics(
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Manager")),
+):
+    return AnalyticsService(db).manager_team_analytics(_user.fld_id)

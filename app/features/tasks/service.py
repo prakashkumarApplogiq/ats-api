@@ -62,12 +62,21 @@ class TaskService:
 
         total = q.count()
 
+        allowed_sort = {
+            "fld_created_at": Task.fld_created_at,
+            "fld_title": Task.fld_title,
+            "fld_task_type": Task.fld_task_type,
+            "fld_priority": Task.fld_priority,
+            "fld_status": Task.fld_status,
+            "fld_due_date": Task.fld_due_date,
+            "fld_updated_at": Task.fld_updated_at,
+        }
         sort_key = (sort_by or "fld_created_at").strip()
-        order = (sort_order or "desc").strip().lower()
-        if sort_key != "fld_created_at":
+        if sort_key not in allowed_sort:
             sort_key = "fld_created_at"
+        order = (sort_order or "desc").strip().lower()
         desc_order = order != "asc"
-        col = Task.fld_created_at
+        col = allowed_sort[sort_key]
         order_expr = col.desc() if desc_order else col.asc()
 
         rows = (
@@ -80,8 +89,10 @@ class TaskService:
         result = []
         for task, user, job in rows:
             assigned_to_name = None
+            assigned_to_profile_picture = None
             if user:
                 assigned_to_name = f"{user.fld_firstname or ''} {user.fld_lastname or ''}".strip() or None
+                assigned_to_profile_picture = user.fld_profile_picture
             result.append({
                 "fld_id": task.fld_id,
                 "fld_title": task.fld_title,
@@ -100,6 +111,7 @@ class TaskService:
                 "fld_created_at": task.fld_created_at,
                 "fld_updated_at": task.fld_updated_at,
                 "assigned_to_name": assigned_to_name,
+                "assigned_to_profile_picture": assigned_to_profile_picture,
                 "related_job_title": job.fld_job_title if job else None,
             })
         return result, total
@@ -147,10 +159,17 @@ class TaskService:
                 if assignee and assignee.fld_manager_id:
                     recipients.add(assignee.fld_manager_id)
                 if recipients:
+                    assignee_name = None
+                    if assignee:
+                        assignee_name = f"{assignee.fld_firstname or ''} {assignee.fld_lastname or ''}".strip()
+                    approval_msg = f"Assignee: {assignee_name}" if assignee_name else "Approval required"
+                    if data.fld_due_date:
+                        approval_msg = f"{approval_msg} · Due {data.fld_due_date.strftime('%d %b %Y')}"
                     ns.emit_bulk(
                         list(recipients),
                         notif_type="task_approval_requested",
                         title=f"Approval requested: {title}",
+                        message=approval_msg[:200],
                         entity="task",
                         entity_id=tid,
                         link=link,
@@ -201,12 +220,14 @@ class TaskService:
             tid = str(task.fld_id)
             link = f"/tasks?focus={tid}"
             ttitle = (task.fld_title or "Task")[:120]
+            msg = (task.fld_approval_notes or "Approved")[:200]
             for uid in {task.fld_assigned_to, task.fld_created_by}:
                 if uid and uid != approver_id:
                     ns.emit(
                         user_id=uid,
                         notif_type="task_approved",
                         title=f"Task approved: {ttitle}",
+                        message=msg,
                         entity="task",
                         entity_id=tid,
                         link=link,
@@ -246,12 +267,14 @@ class TaskService:
             tid = str(task.fld_id)
             link = f"/tasks?focus={tid}"
             ttitle = (task.fld_title or "Task")[:120]
+            msg = (task.fld_approval_notes or "Rejected")[:200]
             for uid in {task.fld_assigned_to, task.fld_created_by}:
                 if uid and uid != approver_id:
                     ns.emit(
                         user_id=uid,
                         notif_type="task_rejected",
                         title=f"Task rejected: {ttitle}",
+                        message=msg,
                         entity="task",
                         entity_id=tid,
                         link=link,

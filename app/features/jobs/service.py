@@ -21,6 +21,11 @@ from app.features.jobs.models import (
 )
 from app.features.users.models import UserAccount
 from app.features.users.models import RoleAccess
+from app.features.jobs.interview_levels import (
+    enrich_levels_from_interviews,
+    merge_submission_interview_levels,
+    upsert_submission_level_state,
+)
 from app.features.jobs.schemas import (
     CandidateSubmissionCreate,
     CandidateSubmissionUpdate,
@@ -40,6 +45,14 @@ from app.features.jobs.schemas import (
     JobUpdate,
 )
 from app.features.settings.models import GlobalPipelineStage, SystemSetting
+
+
+def _title_case_label(value: str | None) -> str:
+    if not value or not str(value).strip():
+        return "—"
+    return " ".join(
+        w.capitalize() for w in str(value).replace("-", " ").replace("_", " ").split() if w
+    )
 
 
 class JobService:
@@ -183,11 +196,15 @@ class JobService:
         my_team_manager_id: str | None = None,
         my_team_recruiter_ids: list[str] | None = None,
     ) -> tuple[list[Job], int]:
-        self.seed_if_empty()
         stmt = self.db.query(Job).filter(Job.fld_is_deleted.is_(False))
         if search:
             like = f"%{search.lower()}%"
-            stmt = stmt.filter(func.lower(func.coalesce(Job.fld_job_title, "")).like(like))
+            stmt = stmt.filter(
+                or_(
+                    func.lower(func.coalesce(Job.fld_job_title, "")).like(like),
+                    func.lower(func.coalesce(Job.fld_job_code, "")).like(like),
+                )
+            )
         if company_id:
             stmt = stmt.filter(Job.fld_company_id == company_id)
         if location:
@@ -285,12 +302,118 @@ class JobService:
                 )
             )
 
+        self._notify_job_created(job)
         if autocommit:
             self.db.commit()
         else:
             self.db.flush()
         self.db.refresh(job)
         return job
+
+    def _job_notification_message(self, job: Job) -> str | None:
+        parts: list[str] = []
+        if job.fld_job_code:
+            parts.append(job.fld_job_code)
+        if job.fld_company_id:
+            co = (
+                self.db.query(Company)
+                .filter(Company.fld_id == job.fld_company_id, Company.fld_is_deleted.is_(False))
+                .first()
+            )
+            if co:
+                company_name = (co.fld_display_name or co.fld_company_name or "").strip()
+                if company_name:
+                    parts.append(company_name)
+        if len(parts) < 2 and job.fld_location:
+            parts.append(job.fld_location.strip())
+        if not parts:
+            return None
+        msg = " · ".join(parts)
+        return msg[:200] if msg else None
+
+    def _candidate_display_name(self, candidate_id: UUID | None) -> str | None:
+        if not candidate_id:
+            return None
+        cand = (
+            self.db.query(Candidate)
+            .filter(Candidate.fld_id == candidate_id, Candidate.fld_is_deleted.is_(False))
+            .first()
+        )
+        if not cand:
+            return None
+        raw = f"{cand.fld_first_name or ''} {cand.fld_last_name or ''}".strip()
+        return _title_case_label(raw) if raw else None
+
+    def _stage_activity_copy(
+        self,
+        sub: CandidateSubmission,
+        from_stage: str | None,
+        to_stage: str,
+        actor_name: str,
+    ) -> tuple[str, str]:
+        candidate = self._candidate_display_name(sub.fld_candidate_id)
+        from_label = _title_case_label(from_stage or "Unknown")
+        to_label = _title_case_label(to_stage)
+        actor_label = _title_case_label(actor_name) if actor_name and actor_name != "System" else actor_name
+        transition = f"{from_label} → {to_label}"
+        if candidate and candidate != "—":
+            description = f"{candidate}: {transition} · {actor_label}"
+        else:
+            description = f"{transition} · {actor_label}"
+        return "Stage Changed", description[:500]
+
+    def record_stage_changed_activity(
+        self,
+        sub: CandidateSubmission,
+        from_stage: str | None,
+        to_stage: str,
+        actor_id: UUID | None,
+    ) -> None:
+        actor_name = "System"
+        if actor_id:
+            actor = (
+                self.db.query(UserAccount)
+                .filter(UserAccount.fld_is_deleted.is_(False), UserAccount.fld_id == actor_id)
+                .first()
+            )
+            if actor:
+                actor_name = f"{actor.fld_firstname or ''} {actor.fld_lastname or ''}".strip() or actor_name
+        action, description = self._stage_activity_copy(sub, from_stage, to_stage, actor_name)
+        self.create_activity(
+            JobActivityCreate(
+                fld_job_id=sub.fld_job_id,
+                fld_action=action,
+                fld_description=description,
+                fld_created_by=actor_id,
+            )
+        )
+
+    def _notify_job_created(self, job: Job) -> None:
+        try:
+            from app.features.notifications.service import NotificationService
+
+            ns = NotificationService(self.db)
+            jid = str(job.fld_id)
+            title = job.fld_job_title or job.fld_job_code or "Job"
+            link = f"/jobs/{jid}/candidates"
+            message = self._job_notification_message(job)
+            recipients: set[UUID] = set()
+            if job.fld_assigned_recruiter_id:
+                recipients.add(job.fld_assigned_recruiter_id)
+            if job.fld_account_manager_id:
+                recipients.add(job.fld_account_manager_id)
+            if recipients:
+                ns.emit_bulk(
+                    list(recipients),
+                    notif_type="job_created",
+                    title=f"New job created: {title}",
+                    message=message,
+                    entity="job",
+                    entity_id=jid,
+                    link=link,
+                )
+        except Exception:
+            pass
 
     def update(self, job: Job, body: JobUpdate, actor_id: UUID | None = None) -> Job:
         data = body.model_dump(exclude_unset=True)
@@ -533,25 +656,7 @@ class JobService:
             self.db.commit()
             self.db.refresh(sub)
 
-        actor_name = "System"
-        if actor_id:
-            actor = (
-                self.db.query(UserAccount)
-                .filter(UserAccount.fld_is_deleted.is_(False), UserAccount.fld_id == actor_id)
-                .first()
-            )
-            if actor:
-                actor_name = f"{actor.fld_firstname or ''} {actor.fld_lastname or ''}".strip() or actor_name
-
-        from_stage = prev_status or "Unknown"
-        self.create_activity(
-            JobActivityCreate(
-                fld_job_id=sub.fld_job_id,
-                fld_action="stage_moved",
-                fld_description=f"Candidate submission moved from {from_stage} to {desired} by {actor_name}",
-                fld_created_by=actor_id,
-            )
-        )
+        self.record_stage_changed_activity(sub, prev_status, desired, actor_id)
         board_ws_hub.broadcast_sync(
             str(sub.fld_job_id),
             {
@@ -562,7 +667,56 @@ class JobService:
                 "to_stage": desired,
             },
         )
+        self._notify_candidate_progress(sub, desired, prev_status)
         return sub
+
+    def _notify_candidate_progress(
+        self,
+        sub: CandidateSubmission,
+        new_status: str,
+        prev_status: str | None,
+    ) -> None:
+        try:
+            from app.features.notifications.service import NotificationService
+
+            job = self.get(str(sub.fld_job_id)) if sub.fld_job_id else None
+            if not job:
+                return
+            ns = NotificationService(self.db)
+            sid = str(sub.fld_id)
+            jid = str(job.fld_id)
+            link = f"/jobs/{jid}/candidates"
+            candidate_name = self._candidate_display_name(sub.fld_candidate_id)
+            new_label = _title_case_label(new_status)
+            prev_label = _title_case_label(prev_status or "New")
+            if candidate_name and candidate_name != "—":
+                title = f"{candidate_name} → {new_label}"
+            else:
+                title = f"Candidate moved to {new_label}"
+            job_label = job.fld_job_title or job.fld_job_code or "Job"
+            code = job.fld_job_code or ""
+            if code and job.fld_job_title:
+                job_part = f"{job.fld_job_title} ({code})"
+            else:
+                job_part = job_label
+            message = f"{job_part} · {prev_label} → {new_label}"[:200]
+            recipients: set[UUID] = set()
+            if job.fld_assigned_recruiter_id:
+                recipients.add(job.fld_assigned_recruiter_id)
+            if job.fld_account_manager_id:
+                recipients.add(job.fld_account_manager_id)
+            if recipients:
+                ns.emit_bulk(
+                    list(recipients),
+                    notif_type="candidate_progress",
+                    title=title,
+                    message=message,
+                    entity="submission",
+                    entity_id=sid,
+                    link=link,
+                )
+        except Exception:
+            pass
 
     def assign_candidate_to_job(
         self,
@@ -708,9 +862,245 @@ class JobService:
             return names
         return ["Sourced", "Screened", "In Progress", "Hold", "Offered", "Onboarded", "Drop"]
 
+    def submission_interview_levels(self, submission_id: str) -> list[dict]:
+        sub = self.get_submission(submission_id)
+        if not sub:
+            return []
+        job = self.get(str(sub.fld_job_id)) if sub.fld_job_id else None
+        job_raw = job.fld_interview_levels if job else None
+        levels = merge_submission_interview_levels(job_raw, sub.fld_feedback)
+        if sub.fld_job_id and sub.fld_candidate_id:
+            levels = enrich_levels_from_interviews(
+                self.db, sub.fld_job_id, sub.fld_candidate_id, levels
+            )
+        return levels
+
+    def _find_submission(self, job_id, candidate_id) -> CandidateSubmission | None:
+        return (
+            self.db.query(CandidateSubmission)
+            .filter(
+                CandidateSubmission.fld_is_deleted.is_(False),
+                CandidateSubmission.fld_job_id == job_id,
+                CandidateSubmission.fld_candidate_id == candidate_id,
+            )
+            .order_by(CandidateSubmission.fld_updated_at.desc())
+            .first()
+        )
+
+    def _sync_interview_from_level_patch(self, sub: CandidateSubmission, level: str, patch: dict) -> None:
+        from app.features.interviews.models import Interview
+
+        if not sub.fld_job_id or not sub.fld_candidate_id:
+            return
+        level_key = (level or "").strip()
+        if not level_key:
+            return
+
+        status_raw = (patch.get("status") or "Scheduled").strip()
+        result_raw = patch.get("result")
+        sl = status_raw.lower()
+        rl = (str(result_raw or "")).lower()
+
+        interview_status_map = {
+            "scheduled": "Scheduled",
+            "completed": "Completed",
+            "cancelled": "Cancelled",
+            "no show": "No Show",
+            "pending": "Scheduled",
+        }
+        if sl in interview_status_map:
+            int_status = interview_status_map[sl]
+            int_result = result_raw
+        else:
+            int_status = "Scheduled"
+            int_result = result_raw
+            if sl in {"passed", "completed"} or rl == "pass":
+                int_status = "Completed"
+                int_result = int_result or "Pass"
+            elif sl in {"rejected", "fail"} or rl == "fail":
+                int_status = "Completed"
+                int_result = int_result or "Fail"
+            elif sl == "scheduled":
+                int_status = "Scheduled"
+            elif "hold" in sl or sl == "cancelled":
+                int_status = "Cancelled"
+
+        row = (
+            self.db.query(Interview)
+            .filter(
+                Interview.fld_job_id == sub.fld_job_id,
+                Interview.fld_candidate_id == sub.fld_candidate_id,
+                func.lower(func.coalesce(Interview.fld_interview_type, "")) == level_key.lower(),
+            )
+            .first()
+        )
+        now = datetime.now(timezone.utc)
+        if row:
+            if patch.get("interviewer_name") is not None:
+                row.fld_interviewer_name = patch.get("interviewer_name")
+            row.fld_status = int_status
+            if int_result is not None:
+                row.fld_result = int_result
+            if patch.get("feedback") is not None:
+                row.fld_feedback = patch.get("feedback")
+            if patch.get("rating") is not None:
+                pass  # interviews table has no rating column
+            row.fld_updated_at = now
+        elif int_status == "Scheduled" or patch.get("interviewer_name"):
+            self.db.add(
+                Interview(
+                    fld_job_id=sub.fld_job_id,
+                    fld_candidate_id=sub.fld_candidate_id,
+                    fld_interview_type=level_key,
+                    fld_interviewer_name=patch.get("interviewer_name"),
+                    fld_scheduled_at=now,
+                    fld_duration_minutes=60,
+                    fld_mode="Video",
+                    fld_status=int_status,
+                    fld_result=int_result,
+                    fld_feedback=patch.get("feedback"),
+                )
+            )
+
+    def update_submission_interview_level(
+        self, submission_id: str, level: str, patch: dict, *, sync_interview: bool = True
+    ) -> list[dict]:
+        sub = self.get_submission(submission_id)
+        if not sub:
+            raise ValueError("Submission not found")
+        job = self.get(str(sub.fld_job_id)) if sub.fld_job_id else None
+        job_raw = job.fld_interview_levels if job else None
+        sub.fld_feedback = upsert_submission_level_state(sub.fld_feedback, level, patch, job_raw)
+        sub.fld_updated_at = datetime.now(timezone.utc)
+        if sync_interview:
+            self._sync_interview_from_level_patch(sub, level, patch)
+        self.db.commit()
+        self.db.refresh(sub)
+        levels = merge_submission_interview_levels(job_raw, sub.fld_feedback)
+        if sub.fld_job_id and sub.fld_candidate_id:
+            levels = enrich_levels_from_interviews(
+                self.db, sub.fld_job_id, sub.fld_candidate_id, levels
+            )
+        return levels
+
+    def list_job_candidates(
+        self,
+        job_id: str,
+        *,
+        search: str | None = None,
+        status: str | None = None,
+        location: str | None = None,
+        limit: int = 200,
+        offset: int = 0,
+    ) -> tuple[list[dict], int]:
+        from app.features.candidates.models import CandidateDocument
+
+        job = self.get(job_id)
+        if not job:
+            return [], 0
+        job_levels_raw = job.fld_interview_levels
+
+        stmt = (
+            self.db.query(CandidateSubmission, Candidate)
+            .join(Candidate, Candidate.fld_id == CandidateSubmission.fld_candidate_id)
+            .filter(
+                CandidateSubmission.fld_is_deleted.is_(False),
+                CandidateSubmission.fld_job_id == job_id,
+                Candidate.fld_is_deleted.is_(False),
+            )
+        )
+        if search:
+            like = f"%{search.lower()}%"
+            stmt = stmt.filter(
+                or_(
+                    func.lower(func.coalesce(Candidate.fld_first_name, "")).like(like),
+                    func.lower(func.coalesce(Candidate.fld_last_name, "")).like(like),
+                    func.lower(func.coalesce(Candidate.fld_email, "")).like(like),
+                )
+            )
+        if status:
+            stmt = stmt.filter(
+                func.lower(func.coalesce(CandidateSubmission.fld_status, ""))
+                == status.strip().lower()
+            )
+        if location:
+            loc_like = f"%{location.strip().lower()}%"
+            stmt = stmt.filter(
+                func.lower(func.coalesce(Candidate.fld_current_location, "")).like(loc_like)
+            )
+        total = stmt.count()
+        rows = (
+            stmt.order_by(CandidateSubmission.fld_updated_at.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
+
+        candidate_ids = [c.fld_id for _, c in rows if c.fld_id]
+        skills_map: dict[str, list[str]] = {}
+        resume_set: set[str] = set()
+        if candidate_ids:
+            for sk in (
+                self.db.query(CandidateSkill)
+                .filter(
+                    CandidateSkill.fld_is_deleted.is_(False),
+                    CandidateSkill.fld_candidate_id.in_(candidate_ids),
+                )
+                .all()
+            ):
+                if sk.fld_candidate_id and sk.fld_skill_name:
+                    cid = str(sk.fld_candidate_id)
+                    skills_map.setdefault(cid, [])
+                    if sk.fld_skill_name not in skills_map[cid]:
+                        skills_map[cid].append(sk.fld_skill_name)
+            for (cid,) in (
+                self.db.query(CandidateDocument.fld_candidate_id)
+                .filter(
+                    CandidateDocument.fld_is_deleted.is_(False),
+                    CandidateDocument.fld_candidate_id.in_(candidate_ids),
+                    CandidateDocument.fld_document_type == "Resume",
+                )
+                .distinct()
+                .all()
+            ):
+                if cid:
+                    resume_set.add(str(cid))
+
+        out: list[dict] = []
+        for sub, cand in rows:
+            cid = str(cand.fld_id)
+            name = f"{cand.fld_first_name or ''} {cand.fld_last_name or ''}".strip() or "—"
+            levels = merge_submission_interview_levels(job_levels_raw, sub.fld_feedback)
+            levels = enrich_levels_from_interviews(
+                self.db, sub.fld_job_id, sub.fld_candidate_id, levels
+            )
+            out.append(
+                {
+                    "submission_id": sub.fld_id,
+                    "candidate_id": cand.fld_id,
+                    "name": name,
+                    "email": cand.fld_email,
+                    "phone": cand.fld_phone,
+                    "location": cand.fld_current_location,
+                    "current_designation": cand.fld_current_designation,
+                    "experience": float(cand.fld_total_experience)
+                    if cand.fld_total_experience is not None
+                    else None,
+                    "status": sub.fld_status,
+                    "submitted_at": sub.fld_submission_date or sub.fld_created_at,
+                    "last_updated_at": sub.fld_updated_at or sub.fld_created_at,
+                    "key_skills": skills_map.get(cid, [])[:10],
+                    "has_resume": cid in resume_set,
+                    "interview_levels": levels,
+                }
+            )
+        return out, total
+
     def board_snapshot(self, job_id: str):
         stage_names = self.board_stages(job_id)
         stage_map: dict[str, list[dict]] = {name: [] for name in stage_names}
+        job = self.get(job_id)
+        job_levels_raw = job.fld_interview_levels if job else None
 
         subs = (
             self.db.query(CandidateSubmission, Candidate, UserAccount)
@@ -760,6 +1150,10 @@ class JobService:
                 recruiter_name = f"{recruiter.fld_firstname} {recruiter.fld_lastname}".strip()
 
             full_name = f"{candidate.fld_first_name or ''} {candidate.fld_last_name or ''}".strip() or "—"
+            interview_levels = merge_submission_interview_levels(job_levels_raw, submission.fld_feedback)
+            interview_levels = enrich_levels_from_interviews(
+                self.db, submission.fld_job_id, submission.fld_candidate_id, interview_levels
+            )
             stage_map[stage_name].append(
                 {
                     "submission_id": submission.fld_id,
@@ -772,6 +1166,7 @@ class JobService:
                     "location": candidate.fld_current_location,
                     "status": submission.fld_status,
                     "feedback": submission.fld_feedback,
+                    "interview_levels": interview_levels,
                     "last_updated_at": submission.fld_updated_at or submission.fld_created_at,
                 }
             )
@@ -781,6 +1176,130 @@ class JobService:
             cards = stage_map.get(name, [])
             stages.append({"stage_name": name, "count": len(cards), "candidates": cards})
         return stages
+
+    @staticmethod
+    def _level_is_complete(lv: dict) -> bool:
+        status = (str(lv.get("status") or "")).lower()
+        result = (str(lv.get("result") or "")).lower()
+        if status == "completed":
+            return True
+        if result in ("pass", "fail"):
+            return True
+        return status in ("passed", "rejected")
+
+    @staticmethod
+    def _performance_score_from_levels(levels: list[dict]) -> int | None:
+        ratings: list[float] = []
+        for lv in levels:
+            r = lv.get("rating")
+            if r is None:
+                continue
+            try:
+                ratings.append(float(r))
+            except (TypeError, ValueError):
+                continue
+        if not ratings:
+            return None
+        avg = sum(ratings) / len(ratings)
+        return round(max(0.0, min(5.0, avg)) * 20)
+
+    @staticmethod
+    def _current_level_info(levels: list[dict]) -> tuple[str | None, str | None]:
+        for lv in levels:
+            if not JobService._level_is_complete(lv):
+                return lv.get("level"), lv.get("status") or "Pending"
+        if levels:
+            last = levels[-1]
+            return last.get("level"), last.get("status") or "Pending"
+        return None, None
+
+    def list_candidate_assigned_jobs(
+        self,
+        candidate_id: str,
+        *,
+        recruiter_id: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[dict], int]:
+        cid = UUID(candidate_id)
+        stmt = (
+            self.db.query(CandidateSubmission, Job)
+            .join(Job, Job.fld_id == CandidateSubmission.fld_job_id)
+            .filter(
+                CandidateSubmission.fld_is_deleted.is_(False),
+                CandidateSubmission.fld_candidate_id == cid,
+                Job.fld_is_deleted.is_(False),
+            )
+        )
+        if recruiter_id:
+            stmt = stmt.filter(Job.fld_assigned_recruiter_id == UUID(recruiter_id))
+        total = stmt.count()
+        rows = (
+            stmt.order_by(CandidateSubmission.fld_updated_at.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
+        out: list[dict] = []
+        for sub, job in rows:
+            job_levels_raw = job.fld_interview_levels
+            levels = merge_submission_interview_levels(job_levels_raw, sub.fld_feedback)
+            levels = enrich_levels_from_interviews(
+                self.db, sub.fld_job_id, sub.fld_candidate_id, levels
+            )
+            done = sum(1 for lv in levels if self._level_is_complete(lv))
+            cur_level, cur_status = self._current_level_info(levels)
+            company_display, _ = self.job_display_meta(
+                str(job.fld_company_id) if job.fld_company_id else None
+            )
+            out.append(
+                {
+                    "submission_id": sub.fld_id,
+                    "job_id": job.fld_id,
+                    "job_title": job.fld_job_title,
+                    "company_display_name": company_display,
+                    "status": sub.fld_status,
+                    "submitted_at": sub.fld_submission_date or sub.fld_created_at,
+                    "last_updated_at": sub.fld_updated_at or sub.fld_created_at,
+                    "interview_levels": levels,
+                    "levels_completed": done,
+                    "levels_total": len(levels),
+                    "performance_score": self._performance_score_from_levels(levels),
+                    "current_level": cur_level,
+                    "current_level_status": cur_status,
+                }
+            )
+        return out, total
+
+    def count_assigned_jobs_by_candidates(
+        self,
+        candidate_ids: list[str],
+        *,
+        recruiter_id: str | None = None,
+    ) -> dict[str, int]:
+        if not candidate_ids:
+            return {}
+        try:
+            uuids = [UUID(cid) for cid in candidate_ids]
+        except ValueError:
+            return {}
+        stmt = (
+            self.db.query(
+                CandidateSubmission.fld_candidate_id,
+                func.count(CandidateSubmission.fld_id),
+            )
+            .join(Job, Job.fld_id == CandidateSubmission.fld_job_id)
+            .filter(
+                CandidateSubmission.fld_is_deleted.is_(False),
+                CandidateSubmission.fld_candidate_id.in_(uuids),
+                Job.fld_is_deleted.is_(False),
+            )
+            .group_by(CandidateSubmission.fld_candidate_id)
+        )
+        if recruiter_id:
+            stmt = stmt.filter(Job.fld_assigned_recruiter_id == UUID(recruiter_id))
+        rows = stmt.all()
+        return {str(cid): int(count) for cid, count in rows if cid}
 
     def list_user_options(self, role_name: str | None):
         stmt = self.db.query(UserAccount).filter(

@@ -51,6 +51,7 @@ class TaskOut(TaskBase):
     fld_created_at: datetime
     fld_updated_at: datetime
     assigned_to_name: str | None = None
+    assigned_to_profile_picture: str | None = None
     related_job_title: str | None = None
 
 

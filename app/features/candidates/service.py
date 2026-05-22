@@ -163,6 +163,7 @@ class CandidateService:
                 full_name.like(like)
                 | func.lower(func.coalesce(Candidate.fld_email, "")).like(like)
                 | func.lower(func.coalesce(Candidate.fld_phone, "")).like(like)
+                | func.lower(func.coalesce(Candidate.fld_candidate_code, "")).like(like)
                 | func.lower(func.coalesce(Candidate.fld_current_designation, "")).like(like)
                 | func.lower(func.coalesce(Candidate.fld_summary, "")).like(like)
                 | skill_exists
@@ -233,6 +234,7 @@ class CandidateService:
             "fld_last_name",
             "fld_email",
             "fld_status",
+            "fld_candidate_code",
         }
         sort_by = (sort_by or "fld_created_at").strip()
         if sort_by not in allowed:

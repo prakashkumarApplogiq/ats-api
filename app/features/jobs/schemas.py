@@ -54,6 +54,8 @@ class JobListItem(JobOut):
     recruiter_display_name: str | None = None
     recruiter_profile_picture: str | None = None
     account_manager_display_name: str | None = None
+    sourced_profiles_count: int = 0
+    pipeline_candidate_count: int = 0
 
 
 class JobList(BaseModel):
@@ -247,6 +249,24 @@ class JobTagMappingList(BaseModel):
     total: int
 
 
+class InterviewLevelOut(BaseModel):
+    id: str | None = None
+    level: str
+    status: str | None = None
+    interviewer_name: str | None = None
+    rating: float | None = None
+    result: str | None = None
+    feedback: str | None = None
+
+
+class InterviewLevelUpdate(BaseModel):
+    status: str | None = None
+    interviewer_name: str | None = None
+    rating: float | None = None
+    result: str | None = None
+    feedback: str | None = None
+
+
 class BoardCandidateCard(BaseModel):
     submission_id: UUID
     candidate_id: UUID
@@ -258,6 +278,7 @@ class BoardCandidateCard(BaseModel):
     location: str | None = None
     status: str | None = None
     feedback: str | None = None
+    interview_levels: list[InterviewLevelOut] = []
     last_updated_at: datetime
 
 
@@ -265,6 +286,56 @@ class BoardStageColumn(BaseModel):
     stage_name: str
     count: int
     candidates: list[BoardCandidateCard]
+
+
+class JobCandidateListItemOut(BaseModel):
+    submission_id: UUID
+    candidate_id: UUID
+    name: str
+    email: str | None = None
+    phone: str | None = None
+    location: str | None = None
+    current_designation: str | None = None
+    experience: float | None = None
+    status: str | None = None
+    submitted_at: datetime | None = None
+    last_updated_at: datetime
+    key_skills: list[str] = []
+    has_resume: bool = False
+    interview_levels: list[InterviewLevelOut] = []
+
+
+class JobCandidateListResponse(BaseModel):
+    data: list[JobCandidateListItemOut]
+    total: int
+    page: int = 1
+    page_size: int = 10
+    total_pages: int = 1
+
+
+class CandidateAssignedJobOut(BaseModel):
+    submission_id: UUID
+    job_id: UUID
+    job_title: str | None = None
+    company_display_name: str | None = None
+    status: str | None = None
+    submitted_at: datetime | None = None
+    last_updated_at: datetime
+    interview_levels: list[InterviewLevelOut] = []
+    levels_completed: int = 0
+    levels_total: int = 0
+    performance_score: int | None = None
+    current_level: str | None = None
+    current_level_status: str | None = None
+
+
+class CandidateAssignedJobListResponse(BaseModel):
+    data: list[CandidateAssignedJobOut]
+    total: int
+
+
+class CandidateAssignedJobsCountResponse(BaseModel):
+    counts: dict[str, int] = {}
 
 
 class BoardSnapshotResponse(BaseModel):

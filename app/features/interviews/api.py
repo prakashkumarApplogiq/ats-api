@@ -32,8 +32,10 @@ def _enrich(interview, db: Session) -> dict:
         "fld_interview_type": interview.fld_interview_type,
         "fld_mode": interview.fld_mode,
         "fld_status": interview.fld_status,
+        "fld_result": interview.fld_result,
         "fld_notes": interview.fld_notes,
         "fld_feedback": interview.fld_feedback,
+        "fld_rating": None,
         "fld_created_by": interview.fld_created_by,
         "fld_created_at": interview.fld_created_at,
         "fld_updated_at": interview.fld_updated_at,
@@ -48,6 +50,9 @@ def _enrich(interview, db: Session) -> dict:
         cand = db.query(Candidate).filter(Candidate.fld_id == interview.fld_candidate_id).first()
         if cand:
             out["candidate_name"] = f"{cand.fld_first_name or ''} {cand.fld_last_name or ''}".strip()
+    level_result, level_rating = InterviewService(db)._rating_and_result_for_interview(interview)
+    out["fld_result"] = level_result
+    out["fld_rating"] = level_rating
     return out
 
 
@@ -60,7 +65,8 @@ def list_interviews(
     scheduled_day: date | None = Query(default=None),
     scheduled_from: datetime | None = Query(default=None),
     scheduled_to: datetime | None = Query(default=None),
-    sort_order: str = Query(default="asc"),
+    sort_by: str = Query(default="fld_created_at"),
+    sort_order: str = Query(default="desc"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
@@ -85,6 +91,7 @@ def list_interviews(
         created_by=created_by,
         scheduled_from=scheduled_from,
         scheduled_to=scheduled_to,
+        sort_by=sort_by,
         sort_order=sort_order,
         limit=limit,
         offset=offset,

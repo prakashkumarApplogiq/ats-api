@@ -19,6 +19,11 @@ from app.features.candidates.schemas import (
     CandidateUpdate,
 )
 from app.features.candidates.service import CandidateService
+from app.features.jobs.schemas import (
+    CandidateAssignedJobListResponse,
+    CandidateAssignedJobsCountResponse,
+)
+from app.features.jobs.service import JobService
 from app.features.search.schemas import CandidateSearchRequest, CandidateSearchResponse
 from app.features.search.service import search_candidates
 from app.shared.db import get_db
@@ -158,6 +163,21 @@ def create_candidate(
     return svc.create(body, created_by=str(user.fld_id))
 
 
+@router.get("/assigned-jobs/counts", response_model=CandidateAssignedJobsCountResponse)
+def assigned_jobs_counts(
+    candidate_ids: list[str] = Query(default=[]),
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
+):
+    role = _user.role.fld_role_name if _user.role else ""
+    recruiter_id = str(_user.fld_id) if role == "Recruiter" else None
+    counts = JobService(db).count_assigned_jobs_by_candidates(
+        candidate_ids,
+        recruiter_id=recruiter_id,
+    )
+    return CandidateAssignedJobsCountResponse(counts=counts)
+
+
 @router.get("/{candidate_id}", response_model=CandidateOut)
 def get_candidate(
     candidate_id: str,
@@ -171,6 +191,30 @@ def get_candidate(
         raise HTTPException(status_code=404, detail="Not found")
     cand.fld_profile_image = _public_url(request, cand.fld_profile_image)
     return cand
+
+
+@router.get("/{candidate_id}/assigned-jobs", response_model=CandidateAssignedJobListResponse)
+def list_candidate_assigned_jobs(
+    candidate_id: str,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
+):
+    cand_svc = CandidateService(db)
+    cand = cand_svc.get(candidate_id)
+    if not cand:
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    role = _user.role.fld_role_name if _user.role else ""
+    recruiter_id = str(_user.fld_id) if role == "Recruiter" else None
+    job_svc = JobService(db)
+    items, total = job_svc.list_candidate_assigned_jobs(
+        candidate_id,
+        recruiter_id=recruiter_id,
+        limit=limit,
+        offset=offset,
+    )
+    return CandidateAssignedJobListResponse(data=items, total=total)
 
 
 @router.patch("/{candidate_id}", response_model=CandidateOut)

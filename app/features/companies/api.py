@@ -69,6 +69,19 @@ def create_company(
         raise HTTPException(status_code=422, detail=str(exc))
 
 
+@router.get("/{company_id}", response_model=CompanyOut)
+def get_company(
+    company_id: str,
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
+):
+    svc = CompanyService(db)
+    company = svc.get(company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="Not found")
+    return company
+
+
 @router.patch("/{company_id}", response_model=CompanyOut)
 def update_company(
     company_id: str,

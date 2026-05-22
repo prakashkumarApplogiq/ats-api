@@ -80,3 +80,24 @@ class AdminRecruitmentDashboardResponse(BaseModel):
     recruiter_performance_summary: list[RecruiterWorkloadRow]
     position_status: list[CountRow]
     time_to_hire_trend: list[TimeToHireTrendRow]
+
+
+class RecruiterActivityRow(BaseModel):
+    recruiter_id: str
+    recruiter_name: str
+    candidates: int
+    submissions: int
+    offers: int
+
+
+class SourcingTrendRow(BaseModel):
+    period: str
+    count: int
+
+
+class HrTeamAnalyticsResponse(BaseModel):
+    stage_distribution: list[CountRow]
+    recruiter_activity: list[RecruiterActivityRow]
+    position_status: list[CountRow]
+    sourcing_trends: list[SourcingTrendRow]
+    pipeline_progression: list[CountRow] = []

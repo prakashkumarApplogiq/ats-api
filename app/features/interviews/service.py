@@ -8,7 +8,12 @@ from sqlalchemy.orm import Session
 
 from app.features.interviews.models import Interview
 from app.features.interviews.schemas import InterviewCreate, InterviewUpdate
-from app.features.jobs.service import JobService
+from app.features.jobs.interview_levels import (
+    enrich_levels_from_interviews,
+    merge_submission_interview_levels,
+    upsert_submission_level_state,
+)
+from app.features.jobs.service import JobService, _title_case_label
 
 
 class InterviewService:
@@ -27,6 +32,42 @@ class InterviewService:
             out.add(interview.fld_created_by)
         return list(out)
 
+    def _interview_notification_message(self, interview: Interview) -> str | None:
+        from app.features.candidates.models import Candidate
+        from app.features.jobs.models import Job
+
+        parts: list[str] = []
+        if interview.fld_candidate_id:
+            cand = (
+                self.db.query(Candidate)
+                .filter(
+                    Candidate.fld_id == interview.fld_candidate_id,
+                    Candidate.fld_is_deleted.is_(False),
+                )
+                .first()
+            )
+            if cand:
+                raw = f"{cand.fld_first_name or ''} {cand.fld_last_name or ''}".strip()
+                if raw:
+                    parts.append(_title_case_label(raw))
+        if interview.fld_job_id:
+            job = self.db.query(Job).filter(Job.fld_id == interview.fld_job_id).first()
+            if job:
+                if job.fld_job_title and job.fld_job_code:
+                    parts.append(f"{job.fld_job_title} ({job.fld_job_code})")
+                else:
+                    parts.append(job.fld_job_title or job.fld_job_code or "")
+        if interview.fld_scheduled_at:
+            try:
+                when = interview.fld_scheduled_at.strftime("%d %b %Y, %H:%M")
+                parts.append(when)
+            except Exception:
+                pass
+        if interview.fld_interviewer_name:
+            parts.append(f"with {_title_case_label(interview.fld_interviewer_name)}")
+        msg = " · ".join(p for p in parts if p)
+        return msg[:200] if msg else None
+
     def _emit_interview_notifications(
         self,
         interview: Interview,
@@ -40,7 +81,7 @@ class InterviewService:
             ns = NotificationService(self.db)
             iid = str(interview.fld_id)
             link = f"/interviews?focus={iid}"
-            msg = (interview.fld_interviewer_name or "")[:200] or None
+            msg = self._interview_notification_message(interview)
             for uid in self._interview_notification_recipient_ids(interview):
                 ns.emit(
                     user_id=uid,
@@ -62,7 +103,8 @@ class InterviewService:
         created_by: str | None = None,
         scheduled_from: datetime | None = None,
         scheduled_to: datetime | None = None,
-        sort_order: str = "asc",
+        sort_by: str = "fld_created_at",
+        sort_order: str = "desc",
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[dict], int]:
@@ -92,18 +134,28 @@ class InterviewService:
             .outerjoin(Job, Job.fld_id == Interview.fld_job_id)
             .outerjoin(Candidate, Candidate.fld_id == Interview.fld_candidate_id)
         )
-        order_expr = (
-            desc(Interview.fld_scheduled_at)
-            if (sort_order or "asc").strip().lower() == "desc"
-            else asc(Interview.fld_scheduled_at)
-        )
-        rows = q.order_by(order_expr).offset(offset).limit(limit).all()
+        allowed_sort = {
+            "fld_created_at": Interview.fld_created_at,
+            "fld_scheduled_at": Interview.fld_scheduled_at,
+            "fld_status": Interview.fld_status,
+            "fld_interviewer_name": Interview.fld_interviewer_name,
+            "fld_interview_type": Interview.fld_interview_type,
+            "fld_updated_at": Interview.fld_updated_at,
+        }
+        sort_key = (sort_by or "fld_created_at").strip()
+        if sort_key not in allowed_sort:
+            sort_key = "fld_created_at"
+        desc_order = (sort_order or "desc").strip().lower() != "asc"
+        col = allowed_sort[sort_key]
+        order_expr = col.desc() if desc_order else col.asc()
+        rows = q.order_by(order_expr, Interview.fld_created_at.desc()).offset(offset).limit(limit).all()
 
         result = []
         for interview, job, cand in rows:
             candidate_name = None
             if cand:
                 candidate_name = f"{cand.fld_first_name or ''} {cand.fld_last_name or ''}".strip() or None
+            level_result, level_rating = self._rating_and_result_for_interview(interview)
             result.append({
                 "fld_id": interview.fld_id,
                 "fld_job_id": interview.fld_job_id,
@@ -114,15 +166,49 @@ class InterviewService:
                 "fld_interview_type": interview.fld_interview_type,
                 "fld_mode": interview.fld_mode,
                 "fld_status": interview.fld_status,
+                "fld_result": level_result,
                 "fld_notes": interview.fld_notes,
                 "fld_feedback": interview.fld_feedback,
                 "fld_created_by": interview.fld_created_by,
                 "fld_created_at": interview.fld_created_at,
                 "fld_updated_at": interview.fld_updated_at,
+                "fld_rating": level_rating,
                 "job_title": job.fld_job_title if job else None,
                 "candidate_name": candidate_name,
             })
         return result, total
+
+    def _rating_and_result_for_interview(self, interview: Interview) -> tuple[str | None, float | None]:
+        """Resolve display result/rating from submission level when available."""
+        result = interview.fld_result
+        rating: float | None = None
+        if not interview.fld_job_id or not interview.fld_candidate_id:
+            return result, rating
+        level_key = (interview.fld_interview_type or "").strip().lower()
+        if not level_key:
+            return result, rating
+        job_svc = JobService(self.db)
+        sub = job_svc._find_submission(interview.fld_job_id, interview.fld_candidate_id)
+        if not sub:
+            return result, rating
+        job = job_svc.get(str(interview.fld_job_id))
+        job_raw = job.fld_interview_levels if job else None
+        levels = merge_submission_interview_levels(job_raw, sub.fld_feedback)
+        levels = enrich_levels_from_interviews(
+            self.db, interview.fld_job_id, interview.fld_candidate_id, levels
+        )
+        for lv in levels:
+            if (str(lv.get("level") or "")).strip().lower() == level_key:
+                if lv.get("result"):
+                    result = str(lv["result"])
+                r = lv.get("rating")
+                if r is not None:
+                    try:
+                        rating = float(r)
+                    except (TypeError, ValueError):
+                        rating = None
+                break
+        return result, rating
 
     def get(self, interview_id: str) -> Interview | None:
         return self.db.query(Interview).filter(Interview.fld_id == uuid.UUID(interview_id)).first()
@@ -178,9 +264,38 @@ class InterviewService:
         self._sync_board_for_interview(interview)
         return interview
 
+    def _level_patch_from_interview(self, interview: Interview) -> dict:
+        return {
+            "status": interview.fld_status or "Scheduled",
+            "interviewer_name": interview.fld_interviewer_name,
+            "result": interview.fld_result,
+            "feedback": interview.fld_feedback,
+        }
+
+    def _sync_submission_level_from_interview(self, interview: Interview) -> None:
+        if not interview.fld_job_id or not interview.fld_candidate_id:
+            return
+        level_name = (interview.fld_interview_type or "").strip()
+        if not level_name:
+            return
+        job_svc = JobService(self.db)
+        sub = job_svc._find_submission(interview.fld_job_id, interview.fld_candidate_id)
+        if not sub:
+            return
+        job = job_svc.get(str(interview.fld_job_id))
+        job_raw = job.fld_interview_levels if job else None
+        patch = self._level_patch_from_interview(interview)
+        sub.fld_feedback = upsert_submission_level_state(
+            sub.fld_feedback, level_name, patch, job_raw
+        )
+        sub.fld_updated_at = datetime.now(timezone.utc)
+        self.db.flush()
+
     def _sync_board_for_interview(self, interview: Interview) -> None:
         if not interview.fld_job_id or not interview.fld_candidate_id:
             return
+
+        self._sync_submission_level_from_interview(interview)
 
         status_key = (interview.fld_status or "").strip().lower()
         result_key = (interview.fld_result or "").strip().lower()
@@ -189,8 +304,6 @@ class InterviewService:
         if status_key == "scheduled":
             to_stage = "In Progress"
         elif status_key == "completed" and result_key == "pass":
-            # Ensure the candidate is at least tracked on the board for this job.
-            # We keep them visible in-progress; further progression is handled by the pipeline moves.
             to_stage = "In Progress"
         elif status_key == "completed" and result_key == "fail":
             to_stage = "Drop"

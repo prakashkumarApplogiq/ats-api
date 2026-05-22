@@ -36,6 +36,7 @@ class InterviewOut(InterviewBase):
     fld_updated_at: datetime
     job_title: str | None = None
     candidate_name: str | None = None
+    fld_rating: float | None = None
 
 
 class InterviewList(BaseModel):

@@ -154,7 +154,30 @@ def approve_requisition(
     db: Session = Depends(get_db),
     _user=Depends(require_roles("Admin", "Manager")),
 ):
+    from app.features.users.models import UserAccount
+
     svc = RequisitionService(db)
+    role = _user.role.fld_role_name if _user.role else ""
+    if role == "Manager":
+        req = svc.get(req_id)
+        if not req:
+            raise HTTPException(status_code=404, detail="Requisition not found")
+        if not req.fld_raised_by:
+            raise HTTPException(
+                status_code=400,
+                detail="Requisition has no assigned recruiter; cannot create job",
+            )
+        allowed = {
+            str(x[0])
+            for x in db.query(UserAccount.fld_id)
+            .filter(
+                UserAccount.fld_manager_id == _user.fld_id,
+                UserAccount.fld_is_deleted.is_(False),
+            )
+            .all()
+        }
+        if str(req.fld_raised_by) not in allowed:
+            raise HTTPException(status_code=403, detail="Requisition is not in your team")
     item = svc.approve(req_id, str(_user.fld_id), body.notes)
     if not item:
         if not svc.get(req_id):

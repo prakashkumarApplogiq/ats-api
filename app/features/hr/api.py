@@ -27,11 +27,9 @@ router = APIRouter()
 @router.get("/onboarding", response_model=OnboardingList)
 def list_onboarding(
     db: Session = Depends(get_db),
-    user=Depends(require_roles("Admin", "HR Manager", "Manager")),
+    user=Depends(require_roles("Admin", "Manager")),
 ):
-    svc = HRService(db)
-    svc.seed_if_empty()
-    items, total = svc.list_onboarding()
+    items, total = HRService(db).list_onboarding()
     return OnboardingList(items=items, total=total)
 
 
@@ -39,7 +37,7 @@ def list_onboarding(
 def create_onboarding(
     body: OnboardingCreate,
     db: Session = Depends(get_db),
-    user=Depends(require_roles("Admin", "HR Manager", "Manager")),
+    user=Depends(require_roles("Admin", "Manager")),
 ):
     svc = HRService(db)
     record = svc.create_onboarding(body.model_dump())
@@ -58,7 +56,7 @@ def create_onboarding(
 def get_onboarding(
     record_id: str,
     db: Session = Depends(get_db),
-    user=Depends(require_roles("Admin", "HR Manager", "Manager")),
+    user=Depends(require_roles("Admin", "Manager")),
 ):
     record = HRService(db).get_onboarding(record_id)
     if not record:
@@ -71,7 +69,7 @@ def update_onboarding(
     record_id: str,
     body: OnboardingUpdate,
     db: Session = Depends(get_db),
-    user=Depends(require_roles("Admin", "HR Manager", "Manager")),
+    user=Depends(require_roles("Admin", "Manager")),
 ):
     svc = HRService(db)
     data = {k: v for k, v in body.model_dump().items() if v is not None}
@@ -93,7 +91,7 @@ def update_onboarding(
 def delete_onboarding(
     record_id: str,
     db: Session = Depends(get_db),
-    user=Depends(require_roles("Admin", "HR Manager", "Manager")),
+    user=Depends(require_roles("Admin", "Manager")),
 ):
     ok = HRService(db).delete_onboarding(record_id)
     if not ok:
@@ -114,7 +112,7 @@ def update_onboarding_checklist(
     record_id: str,
     body: ChecklistUpdateBody,
     db: Session = Depends(get_db),
-    user=Depends(require_roles("Admin", "HR Manager", "Manager")),
+    user=Depends(require_roles("Admin", "Manager")),
 ):
     svc = HRService(db)
     record = svc.update_onboarding_checklist(record_id, [x.model_dump() for x in body.checklist_state])
@@ -136,11 +134,9 @@ def update_onboarding_checklist(
 @router.get("/offboarding", response_model=OffboardingList)
 def list_offboarding(
     db: Session = Depends(get_db),
-    user=Depends(require_roles("Admin", "HR Manager", "Manager")),
+    user=Depends(require_roles("Admin", "Manager")),
 ):
-    svc = HRService(db)
-    svc.seed_if_empty()
-    items, total = svc.list_offboarding()
+    items, total = HRService(db).list_offboarding()
     return OffboardingList(items=items, total=total)
 
 
@@ -148,7 +144,7 @@ def list_offboarding(
 def create_offboarding(
     body: OffboardingCreate,
     db: Session = Depends(get_db),
-    user=Depends(require_roles("Admin", "HR Manager", "Manager")),
+    user=Depends(require_roles("Admin", "Manager")),
 ):
     svc = HRService(db)
     record = svc.create_offboarding(body.model_dump())
@@ -167,7 +163,7 @@ def create_offboarding(
 def get_offboarding(
     record_id: str,
     db: Session = Depends(get_db),
-    user=Depends(require_roles("Admin", "HR Manager", "Manager")),
+    user=Depends(require_roles("Admin", "Manager")),
 ):
     record = HRService(db).get_offboarding(record_id)
     if not record:
@@ -180,7 +176,7 @@ def update_offboarding(
     record_id: str,
     body: OffboardingUpdate,
     db: Session = Depends(get_db),
-    user=Depends(require_roles("Admin", "HR Manager", "Manager")),
+    user=Depends(require_roles("Admin", "Manager")),
 ):
     svc = HRService(db)
     data = {k: v for k, v in body.model_dump().items() if v is not None}
@@ -202,7 +198,7 @@ def update_offboarding(
 def delete_offboarding(
     record_id: str,
     db: Session = Depends(get_db),
-    user=Depends(require_roles("Admin", "HR Manager", "Manager")),
+    user=Depends(require_roles("Admin", "Manager")),
 ):
     ok = HRService(db).delete_offboarding(record_id)
     if not ok:
@@ -223,7 +219,7 @@ def update_offboarding_checklist(
     record_id: str,
     body: ChecklistUpdateBody,
     db: Session = Depends(get_db),
-    user=Depends(require_roles("Admin", "HR Manager", "Manager")),
+    user=Depends(require_roles("Admin", "Manager")),
 ):
     svc = HRService(db)
     record = svc.update_offboarding_checklist(record_id, [x.model_dump() for x in body.checklist_state])

@@ -23,11 +23,52 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class Country(Base):
+    __tablename__ = "tbl_countries"
+
+    fld_country_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    fld_country_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    fld_country_code: Mapped[str | None] = mapped_column(String(10), nullable=True)
+
+    fld_is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    fld_is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    fld_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    fld_updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+    states: Mapped[list["State"]] = relationship("State", back_populates="country")
+
+
+class State(Base):
+    __tablename__ = "tbl_states"
+
+    fld_state_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    fld_country_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("tbl_countries.fld_country_id"), nullable=False, index=True
+    )
+    fld_state_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    fld_state_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+    fld_is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    fld_is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    fld_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    fld_updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+    country: Mapped[Country] = relationship("Country", back_populates="states")
+    cities: Mapped[list["City"]] = relationship("City", back_populates="state")
+
+
 class City(Base):
     __tablename__ = "tbl_cities"
 
     fld_city_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     fld_city_name: Mapped[str] = mapped_column(String(50), nullable=False)
+    fld_state_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("tbl_states.fld_state_id"), nullable=True, index=True
+    )
     fld_state: Mapped[str | None] = mapped_column(String(50), nullable=True)
     fld_country: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
@@ -37,6 +78,8 @@ class City(Base):
     fld_updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
     )
+
+    state: Mapped[State | None] = relationship("State", back_populates="cities")
 
 
 class Department(Base):

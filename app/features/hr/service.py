@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import date
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
@@ -43,51 +42,6 @@ class HRService:
     def _templates(self) -> tuple[list[str], list[str]]:
         cfg = SettingsService(self.db).get_config()
         return cfg.onboarding_checklist_template, cfg.offboarding_checklist_template
-
-    def seed_if_empty(self) -> None:
-        if self.db.query(OnboardingRecord).count() == 0:
-            demo = [
-                ("Wade Warren", "Junior Web Designer", "TechWorld Inc", date(2026, 5, 1), 50, "In Progress", "Sofia Mendez"),
-                ("Darlene Robertson", "Data Analyst", "FinServe Partners", date(2026, 5, 1), 25, "Pending", "Sofia Mendez"),
-                ("Kristin Watson", "Marketing Specialist", "HealthFirst", date(2026, 4, 22), 100, "Completed", "Sofia Mendez"),
-                ("Jerome Bell", "Backend Developer", "GalBo Solutions", date(2026, 5, 5), 35, "In Progress", "Sofia Mendez"),
-            ]
-            for name, role, company, joining, progress, status, owner in demo:
-                self.db.add(
-                    OnboardingRecord(
-                        candidate_name=name,
-                        role=role,
-                        company=company,
-                        joining_date=joining,
-                        progress_percent=progress,
-                        status=status,
-                        hr_owner=owner,
-                        checklist_state=None,
-                    )
-                )
-            self.db.commit()
-
-        if self.db.query(OffboardingRecord).count() == 0:
-            demo2 = [
-                ("Ronald Richards", "DevOps Engineer", "CloudOps Amsterdam", date(2026, 4, 30), "Resignation", 30, "In Progress", "Yes"),
-                ("Guy Hawkins", "Full Stack Developer", "WebDev Studio Amsterdam", date(2026, 3, 31), "Contract End", 100, "Completed", "N/A"),
-                ("Esther Howard", "Product Designer", "Tech Corp Amsterdam", date(2026, 5, 10), "Resignation", 14, "Pending", "No"),
-            ]
-            for name, role, company, exit_date, reason, progress, status, rehire in demo2:
-                self.db.add(
-                    OffboardingRecord(
-                        employee_name=name,
-                        role=role,
-                        company=company,
-                        exit_date=exit_date,
-                        reason=reason,
-                        progress_percent=progress,
-                        status=status,
-                        rehire_eligible=rehire,
-                        checklist_state=None,
-                    )
-                )
-            self.db.commit()
 
     def list_onboarding(self):
         onb_template, _ = self._templates()

@@ -50,9 +50,37 @@ MONTHS = {
 
 # Common tech keyword hints (helps extract skills from free text lists)
 TECH_HINT_RE = re.compile(
-    r"\b(swift|swiftui|uikit|xcode|cocoapods|core\s*data|coredata|realm|mvvm|mvc|rest\s*api|restapi|graphql|flutter|dart|ios|objective\s*-?\s*c|kotlin|react|typescript|javascript|\.net|c#|sql\s*server|sql|mysql|php|codeigniter|cakephp)\b",
+    r"\b(swift|swiftui|uikit|xcode|cocoapods|core\s*data|coredata|realm|mvvm|mvc|rest\s*api|restapi|graphql|flutter|dart|ios|objective\s*-?\s*c|kotlin|react|typescript|javascript|\.net|c#|sql\s*server|sql|mysql|php|codeigniter|cakephp|python|pyspark|spark|databricks|gcp|aws|azure|bigquery|snowflake|kafka|etl|elt|docker|jenkins|tableau|power\s*bi|mongodb|delta\s*lake|lakehouse)\b",
     re.IGNORECASE,
 )
+
+EXPERIENCE_HEADINGS = {
+    "experience",
+    "work experience",
+    "professional experience",
+    "work history",
+    "employment history",
+    "career history",
+}
+
+NOT_NAME_HEADINGS = {
+    "summary",
+    "skills",
+    "experience",
+    "education",
+    "professional summary",
+    "work history",
+    "work experience",
+    "professional experience",
+    "employment history",
+    "career history",
+    "objective",
+    "profile",
+    "projects",
+    "certifications",
+}
+
+NAME_RE = re.compile(r"^[A-Za-z][A-Za-z\s.'-]{1,48}$")
 
 
 def extract_text_from_pdf(path: Path) -> str:
@@ -89,8 +117,12 @@ def _looks_like_heading(line: str) -> bool:
         "skills & interests",
         "work experience",
         "professional experience",
+        "work history",
+        "employment history",
+        "career history",
         "experience",
         "education",
+        "professional summary",
     }
 
 
@@ -116,6 +148,126 @@ def _parse_month_year(s: str) -> date | None:
     if m and m.group("mon") in MONTHS:
         return date(int(m.group("yyyy")), MONTHS[m.group("mon")], 1)
     return None
+
+
+def _looks_like_person_name(line: str) -> bool:
+    t = _norm_line(line)
+    if not t or len(t) > 50:
+        return False
+    low = t.lower()
+    if low in NOT_NAME_HEADINGS:
+        return False
+    if EMAIL_RE.search(t) or PHONE_CAND_RE.search(t):
+        return False
+    if _looks_like_heading(t):
+        return False
+    words = t.split()
+    if len(words) < 2 or len(words) > 5:
+        return False
+    if not NAME_RE.match(t):
+        return False
+    if re.search(r"\b(project|designed|implemented|engineer|developer|platform|pipeline)\b", low):
+        return False
+    return True
+
+
+def _extract_name(lines: list[str], email: str, phone: str) -> str:
+    norm_lines = [_norm_line(l) for l in lines if _norm_line(l)]
+
+    # Prefer line adjacent to email or phone anywhere in document
+    for i, ln in enumerate(norm_lines):
+        if email and email.lower() in ln.lower():
+            for j in (i - 1, i + 1):
+                if 0 <= j < len(norm_lines) and _looks_like_person_name(norm_lines[j]):
+                    return norm_lines[j]
+        if phone and phone in ln:
+            for j in (i - 1, i + 1):
+                if 0 <= j < len(norm_lines) and _looks_like_person_name(norm_lines[j]):
+                    return norm_lines[j]
+
+    for ln in norm_lines:
+        if _looks_like_person_name(ln):
+            return ln
+
+    # Last resort: first short non-heading line
+    for ln in norm_lines:
+        if len(ln) <= 60 and ln.lower() not in NOT_NAME_HEADINGS and not _looks_like_heading(ln):
+            if not EMAIL_RE.search(ln) and not ln.startswith("●"):
+                return ln
+    return ""
+
+
+def _extract_phone_from_text(text: str) -> str:
+    lines_for_phone = [l for l in (text or "").splitlines()]
+    candidates: list[str] = []
+    for raw_line in lines_for_phone:
+        ln = _norm_line(raw_line)
+        low = ln.lower()
+        if not ln:
+            continue
+        if "http" in low or "apps.apple.com" in low:
+            continue
+        if any(k in low for k in ["contact", "phone", "mobile", "|", "+91", "+1"]):
+            candidates.extend(PHONE_CAND_RE.findall(ln))
+    if not candidates:
+        for raw_line in lines_for_phone:
+            ln = _norm_line(raw_line)
+            if not ln:
+                continue
+            if "http" in ln.lower() or "apps.apple.com" in ln.lower():
+                continue
+            candidates.extend(PHONE_CAND_RE.findall(ln))
+
+    best = None
+    best_score = -1
+    for m in candidates:
+        raw = _norm_line(m)
+        if "apps.apple.com" in raw.lower():
+            continue
+        digits = re.sub(r"\D", "", raw)
+        if len(digits) > 15:
+            digits = digits[-12:]
+            raw = f"+{digits}" if raw.strip().startswith("+") else digits
+        if len(digits) < 10:
+            continue
+        score = len(digits)
+        if raw.strip().startswith("+"):
+            score += 5
+        if score > best_score:
+            best_score = score
+            best = raw
+    return best or ""
+
+
+def _extract_bullet_skills(lines: list[str]) -> list[str]:
+    skills: list[str] = []
+    verb_re = re.compile(
+        r"\b(designed|implemented|developed|built|collaborated|managed|migrated|optimized|integrated|delivered|supported)\b",
+        re.IGNORECASE,
+    )
+    for raw in lines:
+        ln = _norm_line(raw)
+        if not ln:
+            continue
+        if ln.startswith("●") or ln.endswith("●") or "\t●" in raw:
+            ln2 = ln.lstrip("●*- \t").strip()
+            if not ln2 or len(ln2) > 100:
+                continue
+            if verb_re.search(ln2):
+                continue
+            if re.search(r"\b(private limited|pvt ltd|project:)\b", ln2, re.IGNORECASE):
+                continue
+            parts = [p.strip() for p in re.split(r"[\t,|/]", ln2) if p.strip()]
+            for p in parts:
+                if len(p) <= 80 and (TECH_HINT_RE.search(p) or len(p.split()) <= 6):
+                    skills.append(p)
+        elif "\t" in ln and len(ln) < 90 and not verb_re.search(ln):
+            parts = [p.strip() for p in ln.split("\t") if p.strip()]
+            for p in parts:
+                p2 = p.lstrip("● ").strip()
+                if p2 and len(p2) <= 80 and not verb_re.search(p2):
+                    skills.append(p2)
+    return skills
 
 
 def _section_lines(lines: list[str], start_idx: int) -> list[str]:
@@ -172,6 +324,9 @@ def _extract_skills(lines: list[str]) -> list[str]:
                         skills.append(ln2)
             break
 
+    if not skills:
+        skills.extend(_extract_bullet_skills(lines))
+
     # Fallback: scan for tech-heavy comma-separated lines anywhere (many resumes have skills lists without headings),
     # or when we found a section but filtered out noisy lines.
     if not skills:
@@ -227,7 +382,7 @@ def _extract_experience(lines: list[str]) -> list[dict]:
     start = -1
     for i, raw in enumerate(lines):
         t = _norm_line(raw).lower()
-        if t in {"experience", "work experience", "professional experience"}:
+        if t in EXPERIENCE_HEADINGS:
             start = i + 1
             break
     if start < 0:
@@ -323,61 +478,9 @@ def _extract_education(lines: list[str]) -> list[dict]:
 
 def parse_resume_text(text: str) -> dict:
     email = next(iter(EMAIL_RE.findall(text)), "")
-
-    # Choose phone from likely contact lines first (avoids matching AppStore IDs/ZIP codes).
-    phone = ""
-    lines_for_phone = [l for l in (text or "").splitlines()]
-    candidates: list[str] = []
-    for raw_line in lines_for_phone[:35]:
-        ln = _norm_line(raw_line)
-        low = ln.lower()
-        if not ln:
-            continue
-        if "http" in low:
-            continue
-        if any(k in low for k in ["contact", "phone", "mobile", "|"]):
-            candidates.extend(PHONE_CAND_RE.findall(ln))
-    if not candidates:
-        # scan early lines only (avoid AppStore IDs later in the doc)
-        for raw_line in lines_for_phone[:25]:
-            ln = _norm_line(raw_line)
-            if not ln:
-                continue
-            if "http" in ln.lower() or "apps.apple.com" in ln.lower():
-                continue
-            candidates.extend(PHONE_CAND_RE.findall(ln))
-
-    best = None
-    best_score = -1
-    for m in candidates:
-        raw = _norm_line(m)
-        # exclude likely URL IDs
-        if "apps.apple.com" in raw.lower() or "developer" in raw.lower():
-            continue
-        digits = re.sub(r"\\D", "", raw)
-        # If multiple numbers got glued (e.g., ZIP + mobile), pick the last 10-12 digits
-        if len(digits) > 15:
-            digits = digits[-10:]
-            raw = digits
-        if len(digits) < 10:
-            continue
-        score = len(digits)
-        if raw.startswith("+"):
-            score += 5
-        if score > best_score:
-            best_score = score
-            best = raw
-    phone = best or ""
-    # naive name heuristic: first non-empty line up to 60 chars
-    name = ""
+    phone = _extract_phone_from_text(text)
     lines = [l for l in (text or "").splitlines()]
-    for line in lines:
-        line2 = _norm_line(line)
-        if line2 and len(line2) <= 60:
-            # Avoid picking generic headings as name
-            if line2.strip().lower() not in {"summary", "skills", "experience", "education"}:
-                name = line2
-            break
+    name = _extract_name(lines, email, phone)
 
     skills = _extract_skills(lines)
     if not skills:

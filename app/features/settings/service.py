@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import smtplib
 
 from sqlalchemy.orm import Session
 
@@ -33,6 +34,7 @@ _DEFAULT_SETTINGS = {
     "smtp_port": ("587", "SMTP port"),
     "smtp_sender_name": ("", "SMTP sender name"),
     "smtp_sender_email": ("", "SMTP sender email"),
+    "smtp_app_password": ("", "SMTP app password"),
     "smtp_tls_enabled": ("true", "Enable SMTP TLS"),
     "integrations": (
         json.dumps(
@@ -193,6 +195,7 @@ class SettingsService:
         smtp_port = self._int_value("smtp_port", 587)
         smtp_sender_name = self.get_value("smtp_sender_name", "") or ""
         smtp_sender_email = self.get_value("smtp_sender_email", "") or ""
+        smtp_app_password = self.get_value("smtp_app_password", "") or ""
         smtp_tls_enabled = self._bool_value("smtp_tls_enabled", True)
         integrations = self._json_list("integrations")
         company_prefix = self.get_value("company_id_prefix", "CL") or "CL"
@@ -228,6 +231,7 @@ class SettingsService:
             smtp_port=smtp_port,
             smtp_sender_name=smtp_sender_name,
             smtp_sender_email=smtp_sender_email,
+            smtp_app_password="********" if smtp_app_password else "",
             smtp_tls_enabled=smtp_tls_enabled,
             integrations=[x for x in integrations if isinstance(x, dict)],
             company_id_prefix=company_prefix,
@@ -253,6 +257,10 @@ class SettingsService:
         self._upsert("smtp_port", str(config.smtp_port))
         self._upsert("smtp_sender_name", str(config.smtp_sender_name))
         self._upsert("smtp_sender_email", str(config.smtp_sender_email))
+        if config.smtp_app_password and config.smtp_app_password != "********":
+            self._upsert("smtp_app_password", str(config.smtp_app_password))
+        elif not self.get_value("smtp_app_password", ""):
+            self._upsert("smtp_app_password", "")
         self._upsert("smtp_tls_enabled", "true" if config.smtp_tls_enabled else "false")
         self._upsert("integrations", json.dumps(config.integrations))
         self._upsert("company_id_prefix", str(config.company_id_prefix))
@@ -267,6 +275,26 @@ class SettingsService:
         self._upsert("offboarding_checklist_template", json.dumps(config.offboarding_checklist_template))
         self.db.commit()
         return self.get_config()
+
+    def test_smtp_connection(self) -> tuple[bool, str]:
+        self.seed_if_empty()
+        host = self.get_value("smtp_host", "") or ""
+        port = self._int_value("smtp_port", 587)
+        sender_email = self.get_value("smtp_sender_email", "") or ""
+        app_password = self.get_value("smtp_app_password", "") or ""
+        tls_enabled = self._bool_value("smtp_tls_enabled", True)
+        if not host or not sender_email or not app_password:
+            return False, "SMTP host, sender email, and app password are required."
+        try:
+            with smtplib.SMTP(host, port, timeout=12) as client:
+                client.ehlo()
+                if tls_enabled:
+                    client.starttls()
+                    client.ehlo()
+                client.login(sender_email, app_password)
+            return True, "SMTP connection authenticated successfully."
+        except Exception as exc:
+            return False, f"SMTP connection failed: {exc}"
 
     def _int_value(self, key: str, default: int) -> int:
         raw = self.get_value(key, str(default)) or str(default)
@@ -372,6 +400,11 @@ class SettingsService:
         "candidate_hired": False,
         "task_assigned": True,
         "task_approved": False,
+        "job_created": True,
+        "requisition_submitted": True,
+        "requisition_approved": True,
+        "candidate_progress": True,
+        "team_assigned": True,
     }
 
     def get_notifications(self) -> dict:

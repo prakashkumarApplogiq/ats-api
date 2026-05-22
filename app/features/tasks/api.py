@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.security import require_roles
@@ -17,7 +17,15 @@ from app.shared.db import get_db
 router = APIRouter()
 
 
-def _enrich(task, db: Session) -> dict:
+def _public_url(request: Request, path: str | None) -> str | None:
+    if not path:
+        return None
+    if path.startswith("/"):
+        return str(request.base_url).rstrip("/") + path
+    return path
+
+
+def _enrich(task, db: Session, request: Request | None = None) -> dict:
     from app.features.users.models import UserAccount
     from app.features.jobs.models import Job
 
@@ -39,12 +47,15 @@ def _enrich(task, db: Session) -> dict:
         "fld_created_at": task.fld_created_at,
         "fld_updated_at": task.fld_updated_at,
         "assigned_to_name": None,
+        "assigned_to_profile_picture": None,
         "related_job_title": None,
     }
     if task.fld_assigned_to:
         user = db.query(UserAccount).filter(UserAccount.fld_id == task.fld_assigned_to).first()
         if user:
             out["assigned_to_name"] = f"{user.fld_firstname or ''} {user.fld_lastname or ''}".strip()
+            pic = user.fld_profile_picture
+            out["assigned_to_profile_picture"] = _public_url(request, pic) if request else pic
     if task.fld_related_job_id:
         job = db.query(Job).filter(Job.fld_id == task.fld_related_job_id).first()
         if job:
@@ -54,6 +65,7 @@ def _enrich(task, db: Session) -> dict:
 
 @router.get("", response_model=TaskList)
 def list_tasks(
+    request: Request,
     assigned_to: str | None = Query(default=None),
     status: str | None = Query(default=None),
     created_by: str | None = Query(default=None),
@@ -99,22 +111,28 @@ def list_tasks(
         limit=limit,
         offset=offset,
     )
+    for row in items:
+        row["assigned_to_profile_picture"] = _public_url(
+            request, row.get("assigned_to_profile_picture")
+        )
     return TaskList(data=items, total=total)
 
 
 @router.post("", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
 def create_task(
+    request: Request,
     body: TaskCreate,
     db: Session = Depends(get_db),
     _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
 ):
     svc = TaskService(db)
     task = svc.create(body)
-    return _enrich(task, db)
+    return _enrich(task, db, request)
 
 
 @router.patch("/{task_id}", response_model=TaskOut)
 def update_task(
+    request: Request,
     task_id: str,
     body: TaskUpdate,
     db: Session = Depends(get_db),
@@ -124,11 +142,12 @@ def update_task(
     task = svc.update(task_id, body)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    return _enrich(task, db)
+    return _enrich(task, db, request)
 
 
 @router.patch("/{task_id}/approve", response_model=TaskOut)
 def approve_task(
+    request: Request,
     task_id: str,
     body: TaskApproveReject,
     db: Session = Depends(get_db),
@@ -149,11 +168,12 @@ def approve_task(
         raise HTTPException(status_code=400, detail="This task does not require approval") from None
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    return _enrich(task, db)
+    return _enrich(task, db, request)
 
 
 @router.patch("/{task_id}/reject", response_model=TaskOut)
 def reject_task(
+    request: Request,
     task_id: str,
     body: TaskApproveReject,
     db: Session = Depends(get_db),
@@ -174,7 +194,7 @@ def reject_task(
         raise HTTPException(status_code=400, detail="This task does not require approval") from None
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    return _enrich(task, db)
+    return _enrich(task, db, request)
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)

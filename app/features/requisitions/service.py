@@ -26,25 +26,37 @@ class RequisitionService:
         row = self.db.query(SystemSetting).filter(SystemSetting.fld_key == key).first()
         return (row.fld_value or default) if row else default
 
+    def _req_code_suffix_num(self, code: str | None, prefix: str) -> int | None:
+        raw = str(code or "").strip().upper()
+        if not raw.startswith(prefix):
+            return None
+        suffix = raw[len(prefix) :]
+        if suffix.isdigit():
+            return int(suffix)
+        return None
+
+    def _max_req_code_num(self, prefix: str) -> int:
+        max_num = 0
+        # Include soft-deleted rows — fld_req_code has a DB-wide unique constraint.
+        rows = self.db.query(Requisition.fld_req_code).all()
+        for (code,) in rows:
+            n = self._req_code_suffix_num(code, prefix)
+            if n is not None:
+                max_num = max(max_num, n)
+        for obj in list(self.db.new):
+            if isinstance(obj, Requisition):
+                n = self._req_code_suffix_num(obj.fld_req_code, prefix)
+                if n is not None:
+                    max_num = max(max_num, n)
+        return max_num
+
     def _next_req_code(self) -> str:
         prefix = self._get_setting("requisition_id_prefix", "RQ").upper().strip() or "RQ"
         try:
             digits = int(self._get_setting("requisition_id_digits", "4"))
         except ValueError:
             digits = 4
-        rows = (
-            self.db.query(Requisition.fld_req_code)
-            .filter(Requisition.fld_is_deleted.is_(False))
-            .all()
-        )
-        max_num = 0
-        for (code,) in rows:
-            raw = str(code or "").strip().upper()
-            if not raw.startswith(prefix):
-                continue
-            suffix = raw[len(prefix) :]
-            if suffix.isdigit():
-                max_num = max(max_num, int(suffix))
+        max_num = self._max_req_code_num(prefix)
         return f"{prefix}{max_num + 1:0{digits}d}"
 
     def seed_if_empty(self) -> None:
@@ -243,7 +255,7 @@ class RequisitionService:
 
             ns = NotificationService(self.db)
             rid = str(req.fld_id)
-            link = f"/requisitions?focus={rid}"
+            link = f"/my-team?tab=requisitions&focus={rid}"
             title = f"Requisition submitted: {req.fld_req_code}"
             recipients: set[UUID] = set(NotificationService.admin_user_ids(self.db))
             if req.fld_raised_by:
@@ -391,6 +403,11 @@ class RequisitionService:
                 if req.fld_raised_by:
                     ns = NotificationService(self.db)
                     rid = str(req.fld_id)
+                    job_link = (
+                        f"/jobs/{req.fld_created_job_id}/candidates"
+                        if req.fld_created_job_id
+                        else f"/my-team?tab=requisitions&focus={rid}"
+                    )
                     ns.emit(
                         user_id=req.fld_raised_by,
                         notif_type="requisition_approved",
@@ -398,7 +415,7 @@ class RequisitionService:
                         message=(req.fld_job_title or "")[:200],
                         entity="requisition",
                         entity_id=rid,
-                        link=f"/requisitions?focus={rid}",
+                        link=job_link,
                     )
             except Exception:
                 pass
@@ -433,7 +450,7 @@ class RequisitionService:
                     message=(req.fld_job_title or "")[:200],
                     entity="requisition",
                     entity_id=rid,
-                    link=f"/requisitions?focus={rid}",
+                    link=f"/my-team?tab=requisitions&focus={rid}",
                 )
         except Exception:
             pass

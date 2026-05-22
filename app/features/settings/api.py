@@ -12,6 +12,7 @@ from app.features.settings.schemas import (
     PipelineStageOut,
     PipelineStageUpdate,
     SettingsConfig,
+    SmtpTestOut,
 )
 from app.features.settings.service import SettingsService
 from app.shared.db import get_db
@@ -38,6 +39,15 @@ def put_settings(
 ):
     svc = SettingsService(db)
     return svc.put_config(body)
+
+
+@router.post("/smtp/test", response_model=SmtpTestOut)
+def test_smtp_settings(
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin")),
+):
+    ok, message = SettingsService(db).test_smtp_connection()
+    return SmtpTestOut(ok=ok, message=message)
 
 
 # ── Global pipeline stages ────────────────────────────────────────────────────

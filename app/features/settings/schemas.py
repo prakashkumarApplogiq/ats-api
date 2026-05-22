@@ -29,6 +29,7 @@ class SettingsConfig(BaseModel):
     smtp_port: int = Field(default=587, ge=1, le=65535)
     smtp_sender_name: str = Field(default="", max_length=120)
     smtp_sender_email: str = Field(default="", max_length=200)
+    smtp_app_password: str = Field(default="", max_length=500)
     smtp_tls_enabled: bool = True
     integrations: list[dict] = Field(default_factory=list)
     company_id_prefix: str = Field(default="CL", max_length=20)
@@ -59,7 +60,13 @@ class PipelineStageCreate(PipelineStageBase):
 class PipelineStageUpdate(BaseModel):
     fld_stage_name: str | None = Field(default=None, max_length=100)
     fld_stage_order: int | None = None
+    fld_is_mandatory: bool | None = None
     fld_color: str | None = Field(default=None, max_length=50)
+
+
+class SmtpTestOut(BaseModel):
+    ok: bool
+    message: str
 
 
 class PipelineStageOut(PipelineStageBase):

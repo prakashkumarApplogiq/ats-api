@@ -201,11 +201,12 @@ class UserService:
         pwd = (data.pop("fld_password", None) or "").strip() or _temp_password()
         if len(pwd) < settings.password_min_length:
             raise ValueError(f"Password must be at least {settings.password_min_length} characters")
+        is_active = bool(data.pop("fld_is_active", True))
         user = UserAccount(
             **data,
             fld_password_hash=hash_password(pwd),
             fld_profile_picture=avatar_url,
-            fld_is_active=True,
+            fld_is_active=is_active,
             fld_is_deleted=False,
             fld_failed_login_attempts=0,
             fld_lockout_until=None,
@@ -304,4 +305,3 @@ class UserService:
         self.db.commit()
         self.db.refresh(user)
         return user
-

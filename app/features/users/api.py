@@ -64,11 +64,22 @@ def _save_profile_picture(user_id: UUID, upload: UploadFile) -> str:
     return f"/uploads/profile/{user_id_str}/{filename}"
 
 
-def _user_to_response(request: Request, u) -> UserResponse:
+def _display_name(u: UserAccount | None) -> str | None:
+    if not u:
+        return None
+    name = f"{u.fld_firstname or ''} {u.fld_lastname or ''}".strip()
+    return name or u.fld_email
+
+
+def _user_to_response(request: Request, u, db: Session | None = None) -> UserResponse:
     manager_name = None
-    if getattr(u, "fld_manager_id", None):
-        # manager_name populated if available via relationship or separate query
-        pass
+    manager_id = getattr(u, "fld_manager_id", None)
+    if manager_id and db is not None:
+        manager_name = _display_name(
+            db.query(UserAccount)
+            .filter(UserAccount.fld_id == manager_id, UserAccount.fld_is_deleted.is_(False))
+            .first()
+        )
     return UserResponse(
         fld_id=u.fld_id,
         fld_employee_id=u.fld_employee_id,
@@ -128,7 +139,7 @@ def list_users(
         is_active=is_active,
     )
     return PaginatedUserResponse(
-        data=[_user_to_response(request, u) for u in rows],
+        data=[_user_to_response(request, u, db) for u in rows],
         total=total,
         page=page,
         page_size=page_size,
@@ -179,7 +190,7 @@ def list_my_team(
         is_active=is_active,
     )
     return PaginatedUserResponse(
-        data=[_user_to_response(request, u) for u in rows],
+        data=[_user_to_response(request, u, db) for u in rows],
         total=total,
         page=page,
         page_size=page_size,
@@ -200,6 +211,7 @@ def create_user(
     fld_mobile: str = Form(...),
     fld_city_id: UUID = Form(...),
     fld_address: str | None = Form(default=None),
+    fld_is_active: bool = Form(default=True),
     profile_picture: UploadFile | None = File(default=None),
     db: Session = Depends(get_db),
     _=Depends(require_admin()),
@@ -218,6 +230,7 @@ def create_user(
                 "fld_mobile": fld_mobile,
                 "fld_city_id": fld_city_id,
                 "fld_address": fld_address,
+                "fld_is_active": fld_is_active,
             },
             avatar_url=None,
         )
@@ -227,7 +240,7 @@ def create_user(
             db.refresh(u)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
-    return _user_to_response(request, u)
+    return _user_to_response(request, u, db)
 
 
 @router.get("/team")
@@ -241,7 +254,7 @@ def get_team_members(
         UserAccount.fld_manager_id == manager_id,
         UserAccount.fld_is_deleted.is_(False),
     ).all()
-    return [_user_to_response(request, m) for m in members]
+    return [_user_to_response(request, m, db) for m in members]
 
 
 @router.get("/{user_id}", response_model=UserResponse)
@@ -250,7 +263,7 @@ def get_user(request: Request, user_id: UUID, db: Session = Depends(get_db), _=D
     u = svc.get_user(user_id)
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
-    return _user_to_response(request, u)
+    return _user_to_response(request, u, db)
 
 
 @router.put("/{user_id}", response_model=UserResponse)
@@ -294,7 +307,7 @@ def update_user(
         u = svc.update_user(u, patch, avatar_url=avatar_url)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
-    return _user_to_response(request, u)
+    return _user_to_response(request, u, db)
 
 
 @router.patch("/{user_id}/my-team", response_model=UserResponse)
@@ -320,7 +333,7 @@ def update_my_team_member(
         u = svc.update_user(u, patch, avatar_url=None)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
-    return _user_to_response(request, u)
+    return _user_to_response(request, u, db)
 
 
 @router.patch("/{user_id}/password")
@@ -358,7 +371,7 @@ def toggle_status(request: Request, user_id: UUID, db: Session = Depends(get_db)
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
     u = svc.toggle_status(u)
-    return _user_to_response(request, u)
+    return _user_to_response(request, u, db)
 
 
 @router.patch("/{user_id}/assign-manager", response_model=UserResponse)
@@ -377,6 +390,27 @@ def assign_manager(
         if not mgr:
             raise HTTPException(status_code=404, detail="Manager not found")
     u.fld_manager_id = body.manager_id
+    db.flush()
+    if body.manager_id:
+        try:
+            from app.features.notifications.service import NotificationService
+
+            mgr = db.query(UserAccount).filter(UserAccount.fld_id == body.manager_id).first()
+            mgr_name = (
+                f"{mgr.fld_firstname or ''} {mgr.fld_lastname or ''}".strip() if mgr else "Manager"
+            )
+            role_label = (u.role.fld_role_name if u.role else "Recruiter").strip()
+            NotificationService(db).emit(
+                user_id=u.fld_id,
+                notif_type="team_assigned",
+                title=f"Assigned to team: {mgr_name}",
+                message=f"You were added to {mgr_name}'s team as {role_label}"[:200],
+                entity="user",
+                entity_id=str(u.fld_id),
+                link="/my-team",
+            )
+        except Exception:
+            pass
     db.commit()
     db.refresh(u)
-    return _user_to_response(request, u)
+    return _user_to_response(request, u, db)
