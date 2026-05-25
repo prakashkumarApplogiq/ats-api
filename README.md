@@ -100,6 +100,16 @@ venv\Scripts\pytest.exe --cov=app --cov-report=term-missing --cov-report=html
 
 Coverage HTML output: `htmlcov/index.html`
 
+## Remove unused database tables
+
+Legacy schema tables that are not wired to the app can be dropped after backup:
+
+```bash
+psql "$DATABASE_URL" -f ../data-base/drop-unused-tables.sql
+```
+
+`tbl_company_notes` is **kept** — it powers company notes in the UI.
+
 ## Phase 1 demo users (prototype login)
 
 The `/api/v1/auth/login` endpoint seeds these demo users on first run:

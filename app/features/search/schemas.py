@@ -108,20 +108,3 @@ class SavedSearchOut(BaseModel):
     fld_created_at: str
     fld_updated_at: str
 
-
-class TalentPoolCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
-    description: str | None = Field(default=None, max_length=2000)
-
-
-class TalentPoolOut(BaseModel):
-    fld_id: str
-    fld_name: str
-    fld_description: str | None = None
-    fld_created_at: str
-    fld_updated_at: str
-    member_count: int = 0
-
-
-class TalentPoolMembersAdd(BaseModel):
-    candidate_ids: list[str] = Field(min_length=1, max_length=500)

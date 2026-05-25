@@ -33,7 +33,6 @@ REQUIRED_TABLES = {
 
 PRESERVE_TABLES = {
     "tbl_system_settings",
-    "tbl_task_workflow_rules",
 }
 
 METADATA_TABLES = {
@@ -58,7 +57,6 @@ TRUNCATE_TABLES = [
     "tbl_hr_onboarding",
     "tbl_hr_offboarding",
     "tbl_industries",
-    "tbl_interview_level_feedback",
     "tbl_interviews",
     "tbl_job_activity",
     "tbl_job_documents",
@@ -67,12 +65,10 @@ TRUNCATE_TABLES = [
     "tbl_jobs",
     "tbl_password_history",
     "tbl_pipeline_stages",
-    "tbl_requisition_approval_steps",
     "tbl_requisitions",
     "tbl_roles_access",
     "tbl_saved_searches",
     "tbl_tasks",
-    "tbl_user_job_access",
     "tbl_users",
     "tbl_users_login_history",
 ]
@@ -283,7 +279,6 @@ def main() -> int:
     tables = set(_existing_tables())
     _ensure_required_tables_exist(tables)
 
-    workflow_rules_exists = "tbl_task_workflow_rules" in tables
     preserved_tables = sorted((PRESERVE_TABLES | METADATA_TABLES) & tables)
     missing_truncate_tables = [table for table in TRUNCATE_TABLES if table not in tables]
     tables_to_wipe = [table for table in TRUNCATE_TABLES if table in tables]
@@ -295,7 +290,6 @@ def main() -> int:
         print("Preserved tables:")
         for table in preserved_tables:
             print(f"  - {table}")
-        print(f"tbl_task_workflow_rules exists: {'yes' if workflow_rules_exists else 'no'}")
         if missing_truncate_tables:
             print("Listed truncate tables missing in this database:")
             for table in missing_truncate_tables:

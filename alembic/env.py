@@ -19,7 +19,6 @@ from app.features.hr import models as _hr_models  # noqa: F401
 from app.features.jobs import models as _jobs_models  # noqa: F401
 from app.features.users import models as _users_models  # noqa: F401
 from app.features.saved_searches import models as _saved_searches_models  # noqa: F401
-from app.features.talent_pools import models as _talent_pools_models  # noqa: F401
 
 config = context.config
 

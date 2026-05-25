@@ -16,8 +16,6 @@ from app.features.jobs.models import (
     JobDocument,
     JobNote,
     JobStage,
-    JobTag,
-    JobTagMapping,
 )
 from app.features.users.models import UserAccount
 from app.features.users.models import RoleAccess
@@ -38,10 +36,6 @@ from app.features.jobs.schemas import (
     JobNoteUpdate,
     JobStageCreate,
     JobStageUpdate,
-    JobTagCreate,
-    JobTagMappingCreate,
-    JobTagMappingUpdate,
-    JobTagUpdate,
     JobUpdate,
 )
 from app.features.settings.models import GlobalPipelineStage, SystemSetting
@@ -784,67 +778,6 @@ class JobService:
 
     def delete_document(self, row: JobDocument):
         self._soft_delete_entity(row)
-
-    # tags
-    def list_tags(self, search: str | None, limit: int, offset: int):
-        stmt = self.db.query(JobTag)
-        if search:
-            stmt = stmt.filter(func.lower(func.coalesce(JobTag.fld_tag_name, "")).like(f"%{search.lower()}%"))
-        total = stmt.count()
-        items = stmt.order_by(JobTag.fld_tag_name.asc()).offset(offset).limit(limit).all()
-        return items, total
-
-    def get_tag(self, tag_id: str):
-        return self.db.query(JobTag).filter(JobTag.fld_id == tag_id).first()
-
-    def create_tag(self, body: JobTagCreate):
-        row = JobTag(**body.model_dump())
-        self.db.add(row)
-        self.db.commit()
-        self.db.refresh(row)
-        return row
-
-    def update_tag(self, row: JobTag, body: JobTagUpdate):
-        for k, v in body.model_dump(exclude_unset=True).items():
-            setattr(row, k, v)
-        self.db.commit()
-        self.db.refresh(row)
-        return row
-
-    def delete_tag(self, row: JobTag):
-        self.db.query(JobTagMapping).filter(JobTagMapping.fld_tag_id == row.fld_id).delete()
-        self.db.delete(row)
-        self.db.commit()
-
-    # tag mapping
-    def list_tag_mapping(self, job_id: str | None, limit: int, offset: int):
-        stmt = self.db.query(JobTagMapping)
-        if job_id:
-            stmt = stmt.filter(JobTagMapping.fld_job_id == job_id)
-        total = stmt.count()
-        items = stmt.order_by(JobTagMapping.fld_id.desc()).offset(offset).limit(limit).all()
-        return items, total
-
-    def get_tag_mapping(self, row_id: str):
-        return self.db.query(JobTagMapping).filter(JobTagMapping.fld_id == row_id).first()
-
-    def create_tag_mapping(self, body: JobTagMappingCreate):
-        row = JobTagMapping(**body.model_dump())
-        self.db.add(row)
-        self.db.commit()
-        self.db.refresh(row)
-        return row
-
-    def update_tag_mapping(self, row: JobTagMapping, body: JobTagMappingUpdate):
-        for k, v in body.model_dump(exclude_unset=True).items():
-            setattr(row, k, v)
-        self.db.commit()
-        self.db.refresh(row)
-        return row
-
-    def delete_tag_mapping(self, row: JobTagMapping):
-        self.db.delete(row)
-        self.db.commit()
 
     # board
     def board_stages(self, job_id: str) -> list[str]:

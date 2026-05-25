@@ -136,18 +136,3 @@ class JobDocument(Base):
     fld_updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
-
-
-class JobTag(Base):
-    __tablename__ = "tbl_job_tags"
-
-    fld_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    fld_tag_name: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
-
-
-class JobTagMapping(Base):
-    __tablename__ = "tbl_job_tag_mapping"
-
-    fld_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    fld_job_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("tbl_jobs.fld_id"), nullable=False, index=True)
-    fld_tag_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("tbl_job_tags.fld_id"), nullable=False, index=True)

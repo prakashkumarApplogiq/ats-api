@@ -39,14 +39,6 @@ from app.features.jobs.schemas import (
     JobStageList,
     JobStageOut,
     JobStageUpdate,
-    JobTagCreate,
-    JobTagList,
-    JobTagMappingCreate,
-    JobTagMappingList,
-    JobTagMappingOut,
-    JobTagMappingUpdate,
-    JobTagOut,
-    JobTagUpdate,
     UserOptionList,
     JobUpdate,
 )
@@ -695,108 +687,6 @@ def delete_job_document(
     if not row:
         raise HTTPException(status_code=404, detail="Not found")
     svc.delete_document(row)
-    return None
-
-
-@router.get("/tags", response_model=JobTagList)
-def list_job_tags(
-    search: str | None = Query(default=None),
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
-    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
-):
-    svc = JobService(db)
-    items, total = svc.list_tags(search=search, limit=limit, offset=offset)
-    return JobTagList(data=items, total=total)
-
-
-@router.post("/tags", response_model=JobTagOut, status_code=status.HTTP_201_CREATED)
-def create_job_tag(
-    body: JobTagCreate,
-    db: Session = Depends(get_db),
-    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
-):
-    svc = JobService(db)
-    return svc.create_tag(body)
-
-
-@router.patch("/tags/{tag_id}", response_model=JobTagOut)
-def update_job_tag(
-    tag_id: str,
-    body: JobTagUpdate,
-    db: Session = Depends(get_db),
-    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
-):
-    svc = JobService(db)
-    row = svc.get_tag(tag_id)
-    if not row:
-        raise HTTPException(status_code=404, detail="Not found")
-    return svc.update_tag(row, body)
-
-
-@router.delete("/tags/{tag_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_job_tag(
-    tag_id: str,
-    db: Session = Depends(get_db),
-    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
-):
-    svc = JobService(db)
-    row = svc.get_tag(tag_id)
-    if not row:
-        raise HTTPException(status_code=404, detail="Not found")
-    svc.delete_tag(row)
-    return None
-
-
-@router.get("/tag-mapping", response_model=JobTagMappingList)
-def list_job_tag_mapping(
-    job_id: str | None = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
-    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
-):
-    svc = JobService(db)
-    items, total = svc.list_tag_mapping(job_id=job_id, limit=limit, offset=offset)
-    return JobTagMappingList(data=items, total=total)
-
-
-@router.post("/tag-mapping", response_model=JobTagMappingOut, status_code=status.HTTP_201_CREATED)
-def create_job_tag_mapping(
-    body: JobTagMappingCreate,
-    db: Session = Depends(get_db),
-    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
-):
-    svc = JobService(db)
-    return svc.create_tag_mapping(body)
-
-
-@router.patch("/tag-mapping/{mapping_id}", response_model=JobTagMappingOut)
-def update_job_tag_mapping(
-    mapping_id: str,
-    body: JobTagMappingUpdate,
-    db: Session = Depends(get_db),
-    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
-):
-    svc = JobService(db)
-    row = svc.get_tag_mapping(mapping_id)
-    if not row:
-        raise HTTPException(status_code=404, detail="Not found")
-    return svc.update_tag_mapping(row, body)
-
-
-@router.delete("/tag-mapping/{mapping_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_job_tag_mapping(
-    mapping_id: str,
-    db: Session = Depends(get_db),
-    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
-):
-    svc = JobService(db)
-    row = svc.get_tag_mapping(mapping_id)
-    if not row:
-        raise HTTPException(status_code=404, detail="Not found")
-    svc.delete_tag_mapping(row)
     return None
 
 

@@ -204,51 +204,6 @@ class JobDocumentList(BaseModel):
     total: int
 
 
-class JobTagBase(BaseModel):
-    fld_tag_name: str | None = Field(default=None, max_length=100)
-
-
-class JobTagCreate(JobTagBase):
-    pass
-
-
-class JobTagUpdate(JobTagBase):
-    pass
-
-
-class JobTagOut(JobTagBase):
-    model_config = {"from_attributes": True}
-    fld_id: UUID
-
-
-class JobTagList(BaseModel):
-    data: list[JobTagOut]
-    total: int
-
-
-class JobTagMappingBase(BaseModel):
-    fld_job_id: UUID | None = None
-    fld_tag_id: UUID | None = None
-
-
-class JobTagMappingCreate(JobTagMappingBase):
-    pass
-
-
-class JobTagMappingUpdate(JobTagMappingBase):
-    pass
-
-
-class JobTagMappingOut(JobTagMappingBase):
-    model_config = {"from_attributes": True}
-    fld_id: UUID
-
-
-class JobTagMappingList(BaseModel):
-    data: list[JobTagMappingOut]
-    total: int
-
-
 class InterviewLevelOut(BaseModel):
     id: str | None = None
     level: str
