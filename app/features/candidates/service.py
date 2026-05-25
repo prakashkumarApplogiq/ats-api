@@ -421,7 +421,7 @@ class CandidateService:
         suffix = Path(filename).suffix.lower()
         tmp_dir = STORAGE_ROOT / "tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
-        tmp_path = tmp_dir / f"parse_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}_{filename.replace('/', '_').replace('\\', '_')}"
+        tmp_path = tmp_dir / f"parse_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}_{filename.replace('/', '_').replace(chr(92), '_')}"
         tmp_path.write_bytes(file_bytes)
         try:
             text = ""
