@@ -6,11 +6,24 @@ from sqlalchemy.orm import Session
 from app.core.security import require_roles
 from app.features.candidates.models import Candidate
 from app.features.jobs.models import CandidateSubmission, Job
-from app.features.recruiter.schemas import NewApplicationItem, NewApplicationList
+from app.features.recruiter.schemas import NewApplicationItem, NewApplicationList, RecruiterDashboardSummary
+from app.features.recruiter.service import RecruiterService
 from app.shared.db import get_db
 
 
 router = APIRouter()
+
+
+@router.get("/dashboard-summary", response_model=RecruiterDashboardSummary)
+def dashboard_summary(
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin", "Recruiter", "Manager")),
+):
+    role = _user.role.fld_role_name if _user.role else ""
+    recruiter_id = _user.fld_id
+    if role != "Recruiter":
+        recruiter_id = _user.fld_id
+    return RecruiterService(db).dashboard_summary(recruiter_id)
 
 
 @router.get("/new-applications", response_model=NewApplicationList)

@@ -20,3 +20,15 @@ class NewApplicationItem(BaseModel):
 
 class NewApplicationList(BaseModel):
     data: list[NewApplicationItem]
+
+
+class RecruiterDashboardSummary(BaseModel):
+    active_jobs: int
+    active_jobs_delta: int | None = None
+    pipeline_candidates: int
+    pipeline_candidates_delta: int | None = None
+    interviews_today: int
+    interviews_today_delta: int | None = None
+    avg_time_to_hire_days: int | None = None
+    avg_time_to_hire_delta: int | None = None
+    pending_tasks: int
