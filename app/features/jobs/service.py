@@ -237,7 +237,17 @@ class JobService:
         return items, total
 
     def get(self, job_id):
-        return self.db.query(Job).filter(Job.fld_id == job_id, Job.fld_is_deleted.is_(False)).first()
+        normalized_job_id = job_id
+        if isinstance(job_id, str):
+            try:
+                normalized_job_id = UUID(job_id)
+            except ValueError:
+                return None
+        return (
+            self.db.query(Job)
+            .filter(Job.fld_id == normalized_job_id, Job.fld_is_deleted.is_(False))
+            .first()
+        )
 
     def create(self, body: JobCreate, actor_id: UUID | None = None, *, autocommit: bool = True) -> Job:
         now = datetime.now(timezone.utc)

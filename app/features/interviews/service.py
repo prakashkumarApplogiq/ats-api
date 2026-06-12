@@ -238,6 +238,7 @@ class InterviewService:
         self.db.commit()
         self.db.refresh(interview)
         self._sync_board_for_interview(interview)
+        self.db.refresh(interview)
         return interview
 
     def update(self, interview_id: str, data: InterviewUpdate) -> Interview | None:
@@ -262,6 +263,7 @@ class InterviewService:
         self.db.commit()
         self.db.refresh(interview)
         self._sync_board_for_interview(interview)
+        self.db.refresh(interview)
         return interview
 
     def _level_patch_from_interview(self, interview: Interview) -> dict:
@@ -295,8 +297,6 @@ class InterviewService:
         if not interview.fld_job_id or not interview.fld_candidate_id:
             return
 
-        self._sync_submission_level_from_interview(interview)
-
         status_key = (interview.fld_status or "").strip().lower()
         result_key = (interview.fld_result or "").strip().lower()
 
@@ -308,15 +308,16 @@ class InterviewService:
         elif status_key == "completed" and result_key == "fail":
             to_stage = "Drop"
 
-        if not to_stage:
-            return
+        if to_stage:
+            JobService(self.db).ensure_submission_and_move_stage(
+                job_id=interview.fld_job_id,
+                candidate_id=interview.fld_candidate_id,
+                to_stage=to_stage,
+                actor_id=interview.fld_created_by,
+            )
 
-        JobService(self.db).ensure_submission_and_move_stage(
-            job_id=interview.fld_job_id,
-            candidate_id=interview.fld_candidate_id,
-            to_stage=to_stage,
-            actor_id=interview.fld_created_by,
-        )
+        self._sync_submission_level_from_interview(interview)
+        self.db.commit()
 
     def delete(self, interview_id: str) -> bool:
         interview = self.get(interview_id)
