@@ -158,6 +158,7 @@ def _ensure_admin_role(db: Session) -> RoleAccess:
         fld_role_id=uuid4(),
         fld_role_name="Admin",
         fld_description="System administrator",
+        fld_base_role_type="Admin",
         fld_permissions={},
         fld_is_active=True,
         fld_is_deleted=False,

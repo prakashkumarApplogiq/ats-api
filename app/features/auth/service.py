@@ -45,7 +45,7 @@ def _as_aware_utc(dt: datetime) -> datetime:
 def create_access_token(user: UserAccount) -> str:
     exp = _now() + timedelta(minutes=settings.access_token_minutes)
     role_name = user.role.fld_role_name if user.role else ""
-    permissions = user.role.fld_permissions if user.role else {}
+    permissions = user.merged_permissions
     payload = {
         "sub": str(user.fld_id),
         "role": role_name,
@@ -289,6 +289,15 @@ class AuthService:
         user_agent: str | None,
         device_info: str | None,
     ) -> tuple[str, str]:
+        # Deactivate any duplicate active sessions for this user on the same system/browser
+        if user_agent:
+            self.db.query(UserLoginHistory).filter(
+                UserLoginHistory.fld_userid == user.fld_id,
+                UserLoginHistory.fld_ip_address == ip_address,
+                UserLoginHistory.fld_user_agent == user_agent,
+                UserLoginHistory.fld_is_active == True,
+            ).update({UserLoginHistory.fld_is_active: False}, synchronize_session=False)
+
         refresh = generate_refresh_token()
         refresh_hash = hash_refresh_token(refresh)
         now = _now()

@@ -102,7 +102,8 @@ class RoleAccess(Base):
     fld_role_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     fld_role_name: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
     fld_description: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    fld_permissions: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False, default=dict)
+    fld_base_role_type: Mapped[str] = mapped_column(String(50), nullable=False, default="Recruiter")
+    fld_permissions: Mapped[dict[str, any]] = mapped_column(JSON, nullable=False, default=dict)
 
     fld_is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     fld_is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -137,6 +138,56 @@ class UserAccount(Base):
     fld_manager_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("tbl_users.fld_id", ondelete="SET NULL"), nullable=True
     )
+
+    fld_permission_overrides: Mapped[dict[str, any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    fld_job_access_overrides: Mapped[dict[str, any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+
+    @property
+    def merged_permissions(self) -> dict:
+        import copy
+        role_perms = self.role.fld_permissions if self.role else {}
+        merged = copy.deepcopy(role_perms or {})
+        if "resources" not in merged:
+            merged["resources"] = {}
+            
+        for res_name, level in (self.fld_permission_overrides or {}).items():
+            if level == "none":
+                merged["resources"][res_name] = {
+                    "read": False,
+                    "write": False,
+                    "create": False,
+                    "delete": False,
+                    "admin": False,
+                }
+            elif level == "read":
+                merged["resources"][res_name] = {
+                    "read": True,
+                    "write": False,
+                    "create": False,
+                    "delete": False,
+                    "admin": False,
+                }
+            elif level == "write":
+                merged["resources"][res_name] = {
+                    "read": True,
+                    "write": True,
+                    "create": True,
+                    "delete": False,
+                    "admin": False,
+                }
+            elif level == "admin":
+                merged["resources"][res_name] = {
+                    "read": True,
+                    "write": True,
+                    "create": True,
+                    "delete": True,
+                    "admin": True,
+                }
+        return merged
 
     fld_is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     fld_failed_login_attempts: Mapped[int] = mapped_column(SmallInteger, default=0, nullable=False)

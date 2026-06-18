@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import os
+import secrets
+from pathlib import Path
+from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File
 from sqlalchemy.orm import Session
 
 from app.core.security import require_roles
@@ -22,23 +25,116 @@ router = APIRouter()
 
 # ── System config (key/value) ─────────────────────────────────────────────────
 
+def _uploads_dir() -> Path:
+    return Path(os.getcwd()) / "uploads"
+
+
+def _public_url(request: Request, path: str | None) -> str | None:
+    if not path:
+        return None
+    if path.startswith("/"):
+        return str(request.base_url).rstrip("/") + path
+    return path
+
+
 @router.get("", response_model=SettingsConfig)
 def get_settings(
+    request: Request,
     db: Session = Depends(get_db),
     _user=Depends(require_roles("Admin")),
 ):
     svc = SettingsService(db)
-    return svc.get_config()
+    config = svc.get_config()
+    if config.logo_url:
+        config.logo_url = _public_url(request, config.logo_url)
+    return config
 
 
 @router.put("", response_model=SettingsConfig)
 def put_settings(
+    request: Request,
     body: SettingsConfig,
     db: Session = Depends(get_db),
     _user=Depends(require_roles("Admin")),
 ):
     svc = SettingsService(db)
-    return svc.put_config(body)
+    logo_val = body.logo_url or ""
+    if logo_val.startswith("http"):
+        from urllib.parse import urlparse
+        parsed = urlparse(logo_val)
+        body.logo_url = parsed.path
+
+    # Audit settings changes (specifically team management)
+    try:
+        from app.features.audit.service import AuditService
+        old_config = svc.get_config()
+        if old_config.team_management != body.team_management:
+            AuditService(db).write(
+                actor_email=_user.fld_email,
+                action="UPDATE_TEAM_MANAGEMENT",
+                entity="settings",
+                entity_id="global",
+                before={"team_management": old_config.team_management},
+                after={"team_management": body.team_management},
+            )
+    except Exception:
+        pass
+
+    config = svc.put_config(body)
+    if config.logo_url:
+        config.logo_url = _public_url(request, config.logo_url)
+    return config
+
+
+@router.post("/logo")
+async def upload_branding_logo(
+    request: Request,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin")),
+):
+    filename = (file.filename or "").lower()
+    ext = ""
+    if filename.endswith(".png"):
+        ext = ".png"
+    elif filename.endswith(".jpg") or filename.endswith(".jpeg"):
+        ext = ".jpg"
+    elif filename.endswith(".webp"):
+        ext = ".webp"
+    elif filename.endswith(".svg"):
+        ext = ".svg"
+    else:
+        ct = (file.content_type or "").lower()
+        if ct == "image/png":
+            ext = ".png"
+        elif ct in ("image/jpeg", "image/jpg"):
+            ext = ".jpg"
+        elif ct == "image/webp":
+            ext = ".webp"
+        elif ct == "image/svg+xml":
+            ext = ".svg"
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported image type (use PNG/JPG/WebP/SVG)")
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(content) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image too large (max 2MB)")
+
+    target_dir = _uploads_dir() / "branding"
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    fname = f"logo_{secrets.token_hex(4)}{ext}"
+    abs_path = target_dir / fname
+    abs_path.write_bytes(content)
+
+    logo_path = f"/uploads/branding/{fname}"
+    svc = SettingsService(db)
+    svc._upsert("logo_url", logo_path)
+    db.commit()
+
+    return {"logo_url": _public_url(request, logo_path)}
 
 
 @router.post("/smtp/test", response_model=SmtpTestOut)

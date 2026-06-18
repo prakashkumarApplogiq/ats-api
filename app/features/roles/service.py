@@ -85,6 +85,8 @@ class RoleService:
         return role
 
     def delete_role(self, role: RoleAccess) -> None:
+        if role.fld_role_name in {"Admin", "Manager", "Recruiter"}:
+            raise ValueError("Cannot delete core system roles")
         count = (
             self.db.query(UserAccount)
             .filter(UserAccount.fld_role_id == role.fld_role_id, UserAccount.fld_is_deleted.is_(False))

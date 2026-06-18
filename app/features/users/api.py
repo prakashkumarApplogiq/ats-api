@@ -11,9 +11,18 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.security import require_admin, require_roles
-from app.features.users.models import UserAccount
-from app.features.users.schemas import MyTeamUserUpdate, PaginatedUserResponse, UserResponse
+from app.features.users.models import UserAccount, RoleAccess
+from app.features.users.schemas import (
+    MyTeamUserUpdate,
+    PaginatedUserResponse,
+    UserResponse,
+    MyTeamPermissionsResponse,
+    UpdatePermissionsBody,
+    UpdateJobAccessBody,
+    JobAccessItem,
+)
 from app.features.users.service import UserService, total_pages
+from app.features.jobs.models import Job
 from app.shared.db import get_db
 
 
@@ -112,7 +121,7 @@ class AssignManagerBody(BaseModel):
 def list_users(
     request: Request,
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
+    page_size: int = Query(20, ge=1, le=1000),
     sort_by: str = Query("fld_created_at"),
     sort_order: str = Query("desc"),
     search: str | None = Query(default=None),
@@ -152,7 +161,7 @@ def list_my_team(
     request: Request,
     manager_id: UUID | None = Query(default=None),
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
+    page_size: int = Query(20, ge=1, le=1000),
     sort_by: str = Query("fld_created_at"),
     sort_order: str = Query("desc"),
     search: str | None = Query(default=None),
@@ -162,14 +171,12 @@ def list_my_team(
     db: Session = Depends(get_db),
     _user=Depends(require_roles("Admin", "Manager")),
 ):
-    role = _user.role.fld_role_name if _user.role else ""
-    effective_manager_id: UUID | None
-    if role == "Manager":
-        effective_manager_id = _user.fld_id
-    else:
-        effective_manager_id = manager_id
+    role_name = _user.role.fld_role_name if _user.role else ""
+    base_role_type = _user.role.fld_base_role_type if _user.role else ""
+    is_admin = role_name == "Admin" or base_role_type == "Admin"
+    effective_manager_id: UUID | None = manager_id if is_admin else _user.fld_id
 
-    if not effective_manager_id:
+    if is_admin and not effective_manager_id:
         raise HTTPException(status_code=400, detail="manager_id is required for Admin")
 
     sort_by = (sort_by or "fld_created_at").strip()
@@ -318,13 +325,15 @@ def update_my_team_member(
     db: Session = Depends(get_db),
     _user=Depends(require_roles("Admin", "Manager")),
 ):
-    role = _user.role.fld_role_name if _user.role else ""
+    role_name = _user.role.fld_role_name if _user.role else ""
+    base_role_type = _user.role.fld_base_role_type if _user.role else ""
+    is_admin = role_name == "Admin" or base_role_type == "Admin"
     svc = UserService(db)
     u = svc.get_user(user_id)
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
 
-    if role == "Manager":
+    if not is_admin:
         if not u.fld_manager_id or u.fld_manager_id != _user.fld_id:
             raise HTTPException(status_code=403, detail="Forbidden")
 
@@ -380,7 +389,7 @@ def assign_manager(
     user_id: UUID,
     body: AssignManagerBody,
     db: Session = Depends(get_db),
-    _=Depends(require_admin()),
+    current_user=Depends(require_admin()),
 ):
     u = db.query(UserAccount).filter(UserAccount.fld_id == user_id, UserAccount.fld_is_deleted.is_(False)).first()
     if not u:
@@ -389,8 +398,25 @@ def assign_manager(
         mgr = db.query(UserAccount).filter(UserAccount.fld_id == body.manager_id, UserAccount.fld_is_deleted.is_(False)).first()
         if not mgr:
             raise HTTPException(status_code=404, detail="Manager not found")
+            
+    old_manager_id = u.fld_manager_id
     u.fld_manager_id = body.manager_id
     db.flush()
+    
+    # Audit log
+    try:
+        from app.features.audit.service import AuditService
+        AuditService(db).write(
+            actor_email=current_user.fld_email,
+            action="ASSIGN_MANAGER",
+            entity="user",
+            entity_id=str(u.fld_id),
+            before={"fld_manager_id": str(old_manager_id) if old_manager_id else None},
+            after={"fld_manager_id": str(body.manager_id) if body.manager_id else None},
+        )
+    except Exception:
+        pass
+
     if body.manager_id:
         try:
             from app.features.notifications.service import NotificationService
@@ -414,3 +440,122 @@ def assign_manager(
     db.commit()
     db.refresh(u)
     return _user_to_response(request, u, db)
+
+
+@router.get("/my-team/{user_id}/permissions", response_model=MyTeamPermissionsResponse)
+def get_my_team_permissions(
+    user_id: UUID,
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin", "Manager")),
+):
+    u = db.query(UserAccount).filter(UserAccount.fld_id == user_id, UserAccount.fld_is_deleted.is_(False)).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    role_name = _user.role.fld_role_name if _user.role else ""
+    base_role_type = _user.role.fld_base_role_type if _user.role else ""
+    is_admin = role_name == "Admin" or base_role_type == "Admin"
+    if not is_admin:
+        if not u.fld_manager_id or u.fld_manager_id != _user.fld_id:
+            raise HTTPException(status_code=403, detail="Forbidden")
+
+    role = u.role
+    res_perms = {}
+    role_perms = role.fld_permissions if role else {}
+    resources_matrix = role_perms.get("resources", {})
+    
+    features = ["candidates", "jobs", "tasks", "interviews"]
+    for feat in features:
+        val = "none"
+        if role:
+            if role.fld_role_name == "Admin" or role.fld_base_role_type == "Admin":
+                val = "admin"
+            else:
+                feat_matrix = resources_matrix.get(feat, {})
+                if feat_matrix.get("admin"):
+                    val = "admin"
+                elif feat_matrix.get("write") or feat_matrix.get("create"):
+                    val = "write"
+                elif feat_matrix.get("read"):
+                    val = "read"
+        
+        overrides = u.fld_permission_overrides or {}
+        if feat in overrides:
+            val = overrides[feat]
+        res_perms[feat] = val
+
+    jobs = db.query(Job).filter(Job.fld_is_deleted.is_(False)).all()
+    job_access = []
+    job_overrides = u.fld_job_access_overrides or {}
+    for job in jobs:
+        job_id_str = str(job.fld_id)
+        can_access = job_overrides.get(job_id_str, True)
+        job_access.append(
+            JobAccessItem(
+                job_id=job_id_str,
+                job_title=job.fld_job_title or job.fld_job_code or "Untitled job",
+                can_access=can_access,
+            )
+        )
+
+    return MyTeamPermissionsResponse(
+        user_id=u.fld_id,
+        role_id=u.fld_role_id,
+        role_name=role.fld_role_name if role else "",
+        permissions=res_perms,
+        job_access=job_access,
+    )
+
+
+@router.patch("/my-team/{user_id}/permissions", response_model=MyTeamPermissionsResponse)
+def update_my_team_permissions(
+    user_id: UUID,
+    body: UpdatePermissionsBody,
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin", "Manager")),
+):
+    u = db.query(UserAccount).filter(UserAccount.fld_id == user_id, UserAccount.fld_is_deleted.is_(False)).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    role_name = _user.role.fld_role_name if _user.role else ""
+    base_role_type = _user.role.fld_base_role_type if _user.role else ""
+    is_admin = role_name == "Admin" or base_role_type == "Admin"
+    if not is_admin:
+        if not u.fld_manager_id or u.fld_manager_id != _user.fld_id:
+            raise HTTPException(status_code=403, detail="Forbidden")
+
+    u.fld_permission_overrides = body.permissions
+    db.commit()
+    db.refresh(u)
+
+    return get_my_team_permissions(user_id=user_id, db=db, _user=_user)
+
+
+@router.patch("/my-team/{user_id}/job-access", response_model=MyTeamPermissionsResponse)
+def update_my_team_job_access(
+    user_id: UUID,
+    body: UpdateJobAccessBody,
+    db: Session = Depends(get_db),
+    _user=Depends(require_roles("Admin", "Manager")),
+):
+    u = db.query(UserAccount).filter(UserAccount.fld_id == user_id, UserAccount.fld_is_deleted.is_(False)).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    role_name = _user.role.fld_role_name if _user.role else ""
+    base_role_type = _user.role.fld_base_role_type if _user.role else ""
+    is_admin = role_name == "Admin" or base_role_type == "Admin"
+    if not is_admin:
+        if not u.fld_manager_id or u.fld_manager_id != _user.fld_id:
+            raise HTTPException(status_code=403, detail="Forbidden")
+
+    current_job_overrides = dict(u.fld_job_access_overrides or {})
+    for item in body.job_access:
+        current_job_overrides[item.job_id] = item.can_access
+    u.fld_job_access_overrides = current_job_overrides
+    db.commit()
+    db.refresh(u)
+
+    return get_my_team_permissions(user_id=user_id, db=db, _user=_user)
+

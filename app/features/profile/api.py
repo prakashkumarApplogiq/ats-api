@@ -93,6 +93,8 @@ def get_me(
         fld_is_active=u.fld_is_active,
         fld_role_id=u.fld_role_id,
         role_name=u.role.fld_role_name if u.role else "",
+        fld_base_role_type=u.role.fld_base_role_type if u.role else "Recruiter",
+        fld_permissions=u.merged_permissions,
         fld_department_id=u.fld_department_id,
         department_name=u.department.fld_department_name if u.department else "",
         fld_city_id=u.fld_city_id,

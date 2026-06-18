@@ -11,7 +11,8 @@ from app.shared.db import get_db
 def require_roles(*roles: str):
     def _dep(db: Session = Depends(get_db), user: UserAccount = Depends(get_current_user)) -> UserAccount:
         role_name = user.role.fld_role_name if user.role else ""
-        if roles and role_name not in roles:
+        base_role_type = user.role.fld_base_role_type if user.role else ""
+        if roles and role_name not in roles and base_role_type not in roles:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
         return user
 

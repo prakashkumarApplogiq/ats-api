@@ -71,3 +71,31 @@ class MyTeamUserUpdate(BaseModel):
     fld_address: str | None = Field(default=None, max_length=200)
     fld_is_active: bool | None = None
 
+
+class JobAccessItem(BaseModel):
+    job_id: str
+    job_title: str
+    can_access: bool
+
+
+class MyTeamPermissionsResponse(BaseModel):
+    user_id: UUID
+    role_id: UUID
+    role_name: str
+    permissions: dict[str, str]
+    job_access: list[JobAccessItem]
+
+
+class UpdatePermissionsBody(BaseModel):
+    permissions: dict[str, str]
+
+
+class JobAccessUpdateItem(BaseModel):
+    job_id: str
+    can_access: bool
+
+
+class UpdateJobAccessBody(BaseModel):
+    job_access: list[JobAccessUpdateItem]
+
+

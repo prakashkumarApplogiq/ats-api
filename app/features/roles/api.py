@@ -22,7 +22,7 @@ router = APIRouter()
 @router.get("/", response_model=PaginatedRoleResponse)
 def list_roles(
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
+    page_size: int = Query(20, ge=1, le=1000),
     db: Session = Depends(get_db),
     _=Depends(require_admin()),
 ):
@@ -33,6 +33,7 @@ def list_roles(
             fld_role_id=r.fld_role_id,
             fld_role_name=r.fld_role_name,
             fld_description=r.fld_description,
+            fld_base_role_type=r.fld_base_role_type,
             fld_permissions=r.fld_permissions,
             fld_is_active=r.fld_is_active,
             user_count=user_count,
@@ -64,6 +65,7 @@ def create_role(
         fld_role_id=role.fld_role_id,
         fld_role_name=role.fld_role_name,
         fld_description=role.fld_description,
+        fld_base_role_type=role.fld_base_role_type,
         fld_permissions=role.fld_permissions,
         fld_is_active=role.fld_is_active,
         user_count=0,
@@ -88,6 +90,7 @@ def get_role(role_id: UUID, db: Session = Depends(get_db), _=Depends(require_adm
         fld_role_id=role.fld_role_id,
         fld_role_name=role.fld_role_name,
         fld_description=role.fld_description,
+        fld_base_role_type=role.fld_base_role_type,
         fld_permissions=role.fld_permissions,
         fld_is_active=role.fld_is_active,
         user_count=count,
@@ -121,6 +124,7 @@ def update_role(
         fld_role_id=role.fld_role_id,
         fld_role_name=role.fld_role_name,
         fld_description=role.fld_description,
+        fld_base_role_type=role.fld_base_role_type,
         fld_permissions=role.fld_permissions,
         fld_is_active=role.fld_is_active,
         user_count=count,
@@ -136,8 +140,9 @@ def delete_role(role_id: UUID, db: Session = Depends(get_db), _=Depends(require_
         raise HTTPException(status_code=404, detail="Role not found")
     try:
         svc.delete_role(role)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
         count = int(str(e))
         raise HTTPException(status_code=409, detail=f"Role assigned to {count} users")
     return {"ok": True}
-

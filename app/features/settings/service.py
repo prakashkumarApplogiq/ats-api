@@ -25,9 +25,16 @@ _DEFAULT_STAGES = [
 
 _DEFAULT_SETTINGS = {
     "organization_name": ("HireQ", "Organization display name"),
+    "website": ("https://hireq.com", "Website URL"),
+    "industry": ("Technology", "Industry sector"),
+    "company_size": ("51-200", "Company size range"),
+    "address": ("42 Prestige Tech Park, Bengaluru, India 560103", "Office address"),
     "timezone": ("Asia/Kolkata", "Default timezone"),
-    "date_format": ("DD MMM YYYY", "Default date display format"),
-    "rows_per_page": ("25", "Default table page size"),
+    "date_format": ("DD/MM/YYYY", "Default date display format"),
+    "working_days": ("Monday - Friday", "Working days"),
+    "rows_per_page": ("10", "Default table page size"),
+    "brand_color": ("#e07b2a", "Brand Color"),
+    "logo_url": ("", "Logo URL"),
     "session_timeout_minutes": ("30", "Session timeout in minutes"),
     "default_theme": ("system", "Default theme mode"),
     "smtp_host": ("", "SMTP host"),
@@ -105,6 +112,10 @@ _DEFAULT_SETTINGS = {
             ]
         ),
         "Global offboarding checklist template",
+    ),
+    "team_management": (
+        "[]",
+        "Team management configuration",
     ),
 }
 
@@ -184,9 +195,16 @@ class SettingsService:
     def get_config(self) -> SettingsConfig:
         self.seed_if_empty()
         organization_name = self.get_value("organization_name", "HireQ") or "HireQ"
+        website = self.get_value("website", "https://hireq.com") or "https://hireq.com"
+        industry = self.get_value("industry", "Technology") or "Technology"
+        company_size = self.get_value("company_size", "51-200") or "51-200"
+        address = self.get_value("address", "42 Prestige Tech Park, Bengaluru, India 560103") or "42 Prestige Tech Park, Bengaluru, India 560103"
         timezone_value = self.get_value("timezone", "Asia/Kolkata") or "Asia/Kolkata"
-        date_format = self.get_value("date_format", "DD MMM YYYY") or "DD MMM YYYY"
-        rows_per_page = self._int_value("rows_per_page", 25)
+        date_format = self.get_value("date_format", "DD/MM/YYYY") or "DD/MM/YYYY"
+        working_days = self.get_value("working_days", "Monday - Friday") or "Monday - Friday"
+        rows_per_page = self._int_value("rows_per_page", 10)
+        brand_color = self.get_value("brand_color", "#e07b2a") or "#e07b2a"
+        logo_url = self.get_value("logo_url", "") or ""
         session_timeout_minutes = self._int_value("session_timeout_minutes", 30)
         default_theme = self.get_value("default_theme", "system") or "system"
         if default_theme not in {"light", "dark", "system"}:
@@ -208,6 +226,7 @@ class SettingsService:
         requisition_digits = self._int_value("requisition_id_digits", 4)
         onb_template_raw = self.get_value("onboarding_checklist_template", "[]") or "[]"
         off_template_raw = self.get_value("offboarding_checklist_template", "[]") or "[]"
+        team_management_raw = self.get_value("team_management", "[]") or "[]"
         try:
             onb_template = json.loads(onb_template_raw)
             if not isinstance(onb_template, list):
@@ -220,11 +239,24 @@ class SettingsService:
                 off_template = []
         except Exception:
             off_template = []
+        try:
+            team_management = json.loads(team_management_raw)
+            if not isinstance(team_management, list):
+                team_management = []
+        except Exception:
+            team_management = []
         return SettingsConfig(
             organization_name=organization_name,
+            website=website,
+            industry=industry,
+            company_size=company_size,
+            address=address,
             timezone=timezone_value,
             date_format=date_format,
+            working_days=working_days,
             rows_per_page=rows_per_page,
+            brand_color=brand_color,
+            logo_url=logo_url,
             session_timeout_minutes=session_timeout_minutes,
             default_theme=default_theme,
             smtp_host=smtp_host,
@@ -244,13 +276,21 @@ class SettingsService:
             requisition_id_digits=requisition_digits,
             onboarding_checklist_template=[str(x).strip() for x in onb_template if str(x).strip()],
             offboarding_checklist_template=[str(x).strip() for x in off_template if str(x).strip()],
+            team_management=[x for x in team_management if isinstance(x, dict)],
         )
 
     def put_config(self, config: SettingsConfig) -> SettingsConfig:
         self._upsert("organization_name", str(config.organization_name))
+        self._upsert("website", str(config.website))
+        self._upsert("industry", str(config.industry))
+        self._upsert("company_size", str(config.company_size))
+        self._upsert("address", str(config.address))
         self._upsert("timezone", str(config.timezone))
         self._upsert("date_format", str(config.date_format))
+        self._upsert("working_days", str(config.working_days))
         self._upsert("rows_per_page", str(config.rows_per_page))
+        self._upsert("brand_color", str(config.brand_color))
+        self._upsert("logo_url", str(config.logo_url))
         self._upsert("session_timeout_minutes", str(config.session_timeout_minutes))
         self._upsert("default_theme", str(config.default_theme))
         self._upsert("smtp_host", str(config.smtp_host))
@@ -273,6 +313,7 @@ class SettingsService:
         self._upsert("requisition_id_digits", str(config.requisition_id_digits))
         self._upsert("onboarding_checklist_template", json.dumps(config.onboarding_checklist_template))
         self._upsert("offboarding_checklist_template", json.dumps(config.offboarding_checklist_template))
+        self._upsert("team_management", json.dumps(config.team_management))
         self.db.commit()
         return self.get_config()
 

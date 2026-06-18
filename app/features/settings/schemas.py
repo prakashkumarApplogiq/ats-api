@@ -20,9 +20,16 @@ class SettingOut(BaseModel):
 class SettingsConfig(BaseModel):
     """Flat view of all editable config values for the frontend."""
     organization_name: str = Field(default="HireQ", max_length=120)
+    website: str = Field(default="", max_length=200)
+    industry: str = Field(default="", max_length=100)
+    company_size: str = Field(default="", max_length=50)
+    address: str = Field(default="", max_length=500)
     timezone: str = Field(default="Asia/Kolkata", max_length=80)
-    date_format: str = Field(default="DD MMM YYYY", max_length=40)
-    rows_per_page: int = Field(default=25, ge=5, le=100)
+    date_format: str = Field(default="DD/MM/YYYY", max_length=40)
+    working_days: str = Field(default="Monday - Friday", max_length=100)
+    rows_per_page: int = Field(default=10, ge=5, le=100)
+    brand_color: str = Field(default="#e07b2a", max_length=50)
+    logo_url: str = Field(default="", max_length=500)
     session_timeout_minutes: int = Field(default=30, ge=5, le=1440)
     default_theme: str = Field(default="system", pattern="^(light|dark|system)$")
     smtp_host: str = Field(default="", max_length=200)
@@ -42,6 +49,7 @@ class SettingsConfig(BaseModel):
     requisition_id_digits: int = Field(default=4, ge=1, le=10)
     onboarding_checklist_template: list[str] = Field(default_factory=list)
     offboarding_checklist_template: list[str] = Field(default_factory=list)
+    team_management: list[dict] = Field(default_factory=list)
 
 
 # ── Global Pipeline Stages ───────────────────────────────────────────────────

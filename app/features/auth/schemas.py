@@ -29,6 +29,8 @@ class MeResponse(BaseModel):
     fld_is_active: bool
     fld_role_id: UUID
     role_name: str
+    fld_base_role_type: str | None = None
+    fld_permissions: dict | None = None
     fld_department_id: UUID
     department_name: str
     fld_city_id: UUID
@@ -67,4 +69,13 @@ class ResetPasswordRequest(BaseModel):
         if not any(not c.isalnum() for c in v):
             raise ValueError("Password must include a special character")
         return v
+
+
+class SessionResponse(BaseModel):
+    id: UUID
+    device: str
+    browser: str
+    location: str
+    time_desc: str
+    is_current: bool
 

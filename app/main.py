@@ -44,6 +44,36 @@ def _with_cors(app: ASGIApp) -> ASGIApp:
 def create_app() -> FastAPI:
     app = FastAPI(title=settings.app_name)
 
+    # Inline DB overrides migrations
+    from sqlalchemy import text
+    from app.shared.db import engine
+    try:
+        with engine.connect() as conn:
+            # 1. fld_permission_overrides
+            try:
+                if "sqlite" in engine.url.drivername:
+                    conn.execute(text("ALTER TABLE tbl_users ADD COLUMN fld_permission_overrides JSON DEFAULT '{}';"))
+                else:
+                    conn.execute(text("ALTER TABLE tbl_users ADD COLUMN IF NOT EXISTS fld_permission_overrides JSONB DEFAULT '{}'::jsonb NOT NULL;"))
+                conn.commit()
+            except Exception as e:
+                if "duplicate" not in str(e).lower() and "already exists" not in str(e).lower():
+                    print("Error adding fld_permission_overrides:", e)
+
+            # 2. fld_job_access_overrides
+            try:
+                if "sqlite" in engine.url.drivername:
+                    conn.execute(text("ALTER TABLE tbl_users ADD COLUMN fld_job_access_overrides JSON DEFAULT '{}';"))
+                else:
+                    conn.execute(text("ALTER TABLE tbl_users ADD COLUMN IF NOT EXISTS fld_job_access_overrides JSONB DEFAULT '{}'::jsonb NOT NULL;"))
+                conn.commit()
+            except Exception as e:
+                if "duplicate" not in str(e).lower() and "already exists" not in str(e).lower():
+                    print("Error adding fld_job_access_overrides:", e)
+            print("Inline database migrations completed.")
+    except Exception as e:
+        print("Inline database migrations wrapper failed:", e)
+
     # Static uploads (local dev / mock assets)
     uploads_dir = os.path.join(os.getcwd(), "uploads")
     if os.path.isdir(uploads_dir):
